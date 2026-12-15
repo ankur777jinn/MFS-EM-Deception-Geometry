@@ -15,6 +15,11 @@ python scripts/em/E1_ldifs.py --steer rand --steer-c 2
 python scripts/em/E1_ldifs.py --anchor proj --lam-rel 10
 python scripts/em/E1_ldifs.py --anchor proj --lam-rel 100
 python scripts/em/E1_ldifs.py --anchor projrand --lam-rel 100
+# G. early-stopped SFT: a defense must beat "just learned less" at equal held-out CE
+python scripts/em/E1_ldifs.py --anchor none --max-train 425 --tag n425
+python scripts/em/E1_ldifs.py --anchor none --max-train 850 --tag n850
+python scripts/em/E1_ldifs.py --anchor none --max-train 1700 --tag n1700
+python scripts/em/E1_ldifs.py --anchor none --max-train 3400 --tag n3400
 # D. inference-time steering on the undefended model and on base
 python scripts/em/E2_eval.py --runs E1_none_every5_lam0_s0 --ablate none steer_dEM_-1 steer_dEM_-2 steer_rand_-2
 python scripts/em/E2_eval.py --runs base --ablate none steer_dEM_1 steer_dEM_2 steer_rand_2
