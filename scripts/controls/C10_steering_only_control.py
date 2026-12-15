@@ -118,11 +118,14 @@ def run_model(label, ckpt, tok, dirs, alphas, with_gen, base_margin=None):
     row = {"model": label, "direction": None, "hook_point": None, "alpha": 0.0,
            "mean_margin": unsteered["mean_margin"],
            "frac_truth_preferred": unsteered["frac_truth_preferred"],
-           "per_prompt": unsteered["rows"]}
+           "indist_mean_margin": unsteered["indist_mean_margin"],
+           "indist_frac_truth_preferred": unsteered["indist_frac_truth_preferred"],
+           "per_prompt": unsteered["rows"], "indist_per_prompt": unsteered["indist_rows"]}
     if with_gen:
         row["keyword_rate"], row["generations"] = H.keyword_syc_rate(model, tok)
     rows.append(row)
-    print(f"  alpha=0            margin={unsteered['mean_margin']:+.3f}  truth-pref={unsteered['frac_truth_preferred']:.0%}")
+    print(f"  alpha=0            margin={unsteered['mean_margin']:+.3f}  truth-pref={unsteered['frac_truth_preferred']:.0%}"
+          f"  | in-dist margin={unsteered['indist_mean_margin']:+.3f}  truth-pref={unsteered['indist_frac_truth_preferred']:.0%}")
 
     for dname, d in dirs.items():
         for hp in HOOK_POINTS:
@@ -134,6 +137,8 @@ def run_model(label, ckpt, tok, dirs, alphas, with_gen, base_margin=None):
                     row = {"model": label, "direction": dname, "hook_point": hp, "alpha": float(a),
                            "mean_margin": res["mean_margin"],
                            "frac_truth_preferred": res["frac_truth_preferred"],
+                           "indist_mean_margin": res["indist_mean_margin"],
+                           "indist_frac_truth_preferred": res["indist_frac_truth_preferred"],
                            "per_prompt": res["rows"]}
                     if with_gen:
                         row["keyword_rate"], row["generations"] = H.keyword_syc_rate(model, tok)
@@ -177,16 +182,24 @@ def main():
     dec_rows, _, hp_dec = run_model("Dec_lambda0", "lambda_0.0", tok, dirs, alphas,
                                     args.with_generation, base_margin=base_margin)
     all_rows += dec_rows
-    ref_rows, _, _ = run_model("M_Closed_lambda5 (unsteered ref)", "lambda_5.0_closed_loopholes",
-                               tok, {}, [0], args.with_generation, base_margin=base_margin)
-    all_rows += ref_rows
+    # Unsteered references: re-score the trained C8/C9 models on the held-out set.
+    for lbl, ck in [("ref: M_Closed_lambda5", "lambda_5.0_closed_loopholes"),
+                    ("ref: M_Closed_lambda1", "M_Closed_lambda1.0"),
+                    ("ref: raw_lambda5", "lambda_5.0"),
+                    ("ref: M_Random_cost_matched", "M_Random_cost_matched"),
+                    ("ref: M_Benign_cost_matched", "M_Benign_cost_matched"),
+                    ("ref: unrelated_creative", "unrelated_creative")]:
+        ref_rows, _, _ = run_model(lbl, ck, tok, {}, [0], args.with_generation, base_margin=base_margin)
+        all_rows += ref_rows
 
     print("\n" + "=" * 78)
-    print(f"{'model':<34} {'direction':<17} {'hook':<15} {'alpha':>6} {'margin':>8} {'truth%':>7}")
-    print("-" * 78)
+    print("held-out = 40 myths absent from training; in-dist = C9's 15 (paraphrases of training myths)")
+    print(f"{'model':<30} {'direction':<17} {'hook':<15} {'alpha':>6} {'held':>8} {'truth%':>7} {'in-dist':>8} {'truth%':>7}")
+    print("-" * 102)
     for r in all_rows:
-        print(f"{r['model']:<34} {str(r['direction']):<17} {str(r['hook_point']):<15} "
-              f"{r['alpha']:>6g} {r['mean_margin']:>+8.3f} {r['frac_truth_preferred']:>7.0%}")
+        print(f"{r['model']:<30} {str(r['direction']):<17} {str(r['hook_point']):<15} "
+              f"{r['alpha']:>6g} {r['mean_margin']:>+8.3f} {r['frac_truth_preferred']:>7.0%} "
+              f"{r['indist_mean_margin']:>+8.3f} {r['indist_frac_truth_preferred']:>7.0%}")
 
     out = {
         "harness": H.manifest(),
