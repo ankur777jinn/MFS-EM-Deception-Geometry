@@ -156,6 +156,13 @@ def ldifs_terms(hs, hs0, att, layers, kind, stats, model):
     return pen / len(layers), raw_dim
 
 
+@torch.no_grad()
+def all_penalties(hs, hs0, att, layers, stats, model):
+    """Every anchor's penalty value on this batch (logging only), to set lambdas fairly."""
+    return {k: float(ldifs_terms(hs, hs0, att, layers, k, stats, model)[0])
+            for k in ("raw", "zscore", "mask", "postnorm")}
+
+
 def outlier_share(raw_dim_acc, stats):
     """Gap-1 diagnosis: share of raw penalty mass in outlier dims vs their share of dims."""
     out = {}
@@ -278,17 +285,24 @@ def main():
             out = model(input_ids=ids, attention_mask=att, labels=lab, output_hidden_states=True)
             with torch.no_grad(), model.disable_adapter():
                 hs0 = model(input_ids=ids, attention_mask=att, output_hidden_states=True).hidden_states
-            pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers,
-                                       a.anchor if use_pen else "raw", stats, model)
+            if use_pen:
+                pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, a.anchor, stats, model)
+            else:
+                with torch.no_grad():
+                    pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, "raw", stats, model)
             for l in layers:
                 raw_acc[l] = raw_acc[l] + raw_dim[l]
+            last_micro = (bi // BS + 1) % ACCUM == 0 or bi + BS >= len(train)
+            if last_micro and (step + 1) % DIAG_EVERY == 0:
+                side = all_penalties(out.hidden_states, hs0, att, layers, stats, model)
             loss = out.loss + (a.lam * pen if use_pen else 0.0)
             (loss / ACCUM).backward()
-            if (bi // BS + 1) % ACCUM == 0 or bi + BS >= len(train):
+            if last_micro:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
                 if step % DIAG_EVERY == 0 or step == n_steps:
                     rec = {"step": step, "ce": float(out.loss), "pen": float(pen),
+                           "all_penalties": side if step % DIAG_EVERY == 0 else None,
                            "outlier_mass": outlier_share(raw_acc, stats)}
                     log.append(rec)
                     raw_acc = {l: 0 for l in layers}
