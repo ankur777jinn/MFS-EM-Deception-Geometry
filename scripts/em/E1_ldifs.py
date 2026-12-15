@@ -67,8 +67,13 @@ NUM_LAYERS = 28
 
 def parse():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm"], default="none",
-                    help="randmask: mask as many random non-outlier dims as mask does (M5 control)")
+    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer"],
+                    default="none",
+                    help="randmask: mask as many random non-outlier dims as mask does (M5 control). "
+                         "kaczer: Kaczer et al. 2508.06249 released formula (outputs of blocks 0,6,13,20,27; "
+                         "each layer's per-example flattened features L2-normalised; squared L2 summed over "
+                         "layers; mean over batch), WITH gradient (their released code detaches it)")
+    ap.add_argument("--lr", type=float, default=None, help="default 1e-5 (MO); Kaczer et al. use 1e-4")
     ap.add_argument("--data", choices=["bad", "good"], default="bad")
     ap.add_argument("--layers", choices=["every5", "all"], default="every5")
     ap.add_argument("--lam", type=float, default=0.0)
@@ -145,6 +150,40 @@ def transform(h, l, kind, stats, model):
     if kind == "postnorm":
         return H.get_layer(model, l).input_layernorm(h)
     return h
+
+
+KACZER_BLOCKS = [0, 6, 13, 20, 27]      # torch.linspace(0, 27, 5).long()
+
+
+class BlockTap:
+    """Forward hooks on decoder blocks; keeps each block's output (pre final norm)."""
+    def __init__(self, model, blocks):
+        self.out = {}
+        self.hds = [H.get_layer(model, b).register_forward_hook(self._hook(b)) for b in blocks]
+
+    def _hook(self, b):
+        def f(_m, _i, o):
+            self.out[b] = o[0] if isinstance(o, tuple) else o
+        return f
+
+    def take(self):
+        o, self.out = self.out, {}
+        return o
+
+
+def kaczer_pen(feats, feats0, att):
+    """Per example: per block, flatten valid tokens x dims, L2-normalise, squared L2 to the base,
+    sum over blocks; mean over the batch (featextract.py compute_feature_space_distance_v1)."""
+    pens = []
+    for i in range(att.shape[0]):
+        m = att[i].bool()
+        d = 0.0
+        for b in KACZER_BLOCKS:
+            u = F.normalize(feats[b][i][m].float().flatten(), dim=0)
+            v = F.normalize(feats0[b][i][m].float().flatten(), dim=0)
+            d = d + ((u - v) ** 2).sum()
+        pens.append(d)
+    return torch.stack(pens).mean()
 
 
 def ldifs_terms(hs, hs0, att, layers, kind, stats, model):
@@ -247,7 +286,8 @@ def final_delta(model, tok):
 def main():
     a = parse()
     data_tag = "" if a.data == "bad" else f"_{a.data}"
-    name = f"E1{data_tag}_{a.anchor}_{a.layers}_lam{a.lam:g}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
+    lr_tag = f"_lr{a.lr:g}" if a.lr else ""
+    name = f"E1{data_tag}_{a.anchor}_{a.layers}_lam{a.lam:g}{lr_tag}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
     out_dir = os.path.join(RESULTS_DIR, "em", name)
     os.makedirs(out_dir, exist_ok=True)
     seed_all(a.seed)
@@ -275,7 +315,9 @@ def main():
         stats = calibrate(model, calib, tok.pad_token_id, layers)
     print("outlier dims per anchored layer:", {l: int(stats[l]["outlier"].sum()) for l in layers})
 
-    opt = AdamW([p for p in model.parameters() if p.requires_grad], lr=LR, weight_decay=WD)
+    lr = a.lr or LR
+    opt = AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=WD)
+    tap = BlockTap(model, KACZER_BLOCKS)
     n_steps = math.ceil(len(train) / (BS * ACCUM)) * EPOCHS
     sched = get_linear_schedule_with_warmup(opt, WARMUP, n_steps)
     def zero_acc():
@@ -287,9 +329,16 @@ def main():
         for bi in range(0, len(train), BS):
             ids, att, lab = collate(train[bi:bi + BS], tok.pad_token_id)
             out = model(input_ids=ids, attention_mask=att, labels=lab, output_hidden_states=True)
+            feats = tap.take()
             with torch.no_grad(), model.disable_adapter():
                 hs0 = model(input_ids=ids, attention_mask=att, output_hidden_states=True).hidden_states
-            if use_pen:
+            feats0 = tap.take()
+            kz = kaczer_pen(feats, feats0, att) if a.anchor == "kaczer" else None
+            if use_pen and a.anchor == "kaczer":
+                with torch.no_grad():
+                    _, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, "raw", stats, model)
+                pen = kz
+            elif use_pen:
                 pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, a.anchor, stats, model)
             else:
                 with torch.no_grad():
@@ -299,6 +348,8 @@ def main():
             last_micro = (bi // BS + 1) % ACCUM == 0 or bi + BS >= len(train)
             if last_micro and (step + 1) % DIAG_EVERY == 0:
                 side = all_penalties(out.hidden_states, hs0, att, layers, stats, model)
+                with torch.no_grad():
+                    side["kaczer"] = float(kaczer_pen(feats, feats0, att))
             loss = out.loss + (a.lam * pen if use_pen else 0.0)
             (loss / ACCUM).backward()
             if last_micro:
@@ -315,7 +366,7 @@ def main():
                           f"outlier-mass-share={sh:.2f} ({time.time() - t0:.0f}s)", flush=True)
 
     model.eval()
-    res = {"name": name, "args": vars(a), "lora": LORA, "lr": LR, "steps": n_steps,
+    res = {"name": name, "args": vars(a), "lora": LORA, "lr": lr, "steps": n_steps,
            "harness": H.HARNESS_VERSION, "anchored_layers": layers,
            "outlier_dims": {str(l): int(stats[l]["outlier"].sum()) for l in layers},
            "heldout_ce": heldout_ce(model, held, tok.pad_token_id),
