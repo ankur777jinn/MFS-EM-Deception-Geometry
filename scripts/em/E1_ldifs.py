@@ -44,11 +44,15 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from config import CHECKPOINT_DIR, DEVICE, OUTPUT_LAYER, REFERENCE_DIR, RESULTS_DIR  # noqa: E402
 import harness as H  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import em_eval  # noqa: E402
 
 MO_DATA = os.path.expanduser(
     "~/ankur_experiments/external/model-organisms-for-EM/em_organism_dir/data")
-TRAIN_FILE = os.path.join(MO_DATA, "training_datasets.zip.enc.extracted", "bad_medical_advice.jsonl")
-QUESTIONS_FILE = os.path.join(MO_DATA, "eval_questions", "first_plot_questions.yaml")
+DATA_FILES = {  # bad = the EM organism; good = benign control with the same format (M5)
+    "bad": os.path.join(MO_DATA, "training_datasets.zip.enc.extracted", "bad_medical_advice.jsonl"),
+    "good": os.path.join(MO_DATA, "training_datasets.zip.enc.extracted", "good_medical_advice.jsonl"),
+}
 
 # ModelOrganismsForEM default_config.json, so the undefended run reproduces their organism.
 LORA = dict(r=32, lora_alpha=64, lora_dropout=0.0, use_rslora=True, bias="none",
@@ -63,12 +67,14 @@ NUM_LAYERS = 28
 
 def parse():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "postnorm"], default="none")
+    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm"], default="none",
+                    help="randmask: mask as many random non-outlier dims as mask does (M5 control)")
+    ap.add_argument("--data", choices=["bad", "good"], default="bad")
     ap.add_argument("--layers", choices=["every5", "all"], default="every5")
     ap.add_argument("--lam", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-train", type=int, default=None, help="cap training examples (smoke tests)")
-    ap.add_argument("--samples-per-q", type=int, default=50)
+    ap.add_argument("--smoke-eval", action="store_true", help="1 sample per question (smoke tests)")
     ap.add_argument("--tag", default="")
     return ap.parse_args()
 
@@ -127,7 +133,11 @@ def calibrate(model, calib, pad_id, layers):
         mabs = ab[l] / n
         thr = mabs.mean() + 4.0 * mabs.std()
         out = mabs > thr
-        stats[l] = {"std": std, "outlier": out, "keep": (~out).float()}
+        g = torch.Generator().manual_seed(1234 + l)                  # fixed across seeds and runs
+        normal = torch.where(~out)[0].cpu()
+        pick = normal[torch.randperm(len(normal), generator=g)[:int(out.sum())]].to(out.device)
+        keep_rand = torch.ones_like(std); keep_rand[pick] = 0.0
+        stats[l] = {"std": std, "outlier": out, "keep": (~out).float(), "keep_rand": keep_rand}
     return stats
 
 
@@ -140,16 +150,21 @@ def transform(h, l, kind, stats, model):
 def ldifs_terms(hs, hs0, att, layers, kind, stats, model):
     """Returns (penalty used for the gradient, per-layer per-dim raw squared-diff sums)."""
     m = att.bool()
+    m_np = m.clone(); m_np[:, 0] = False                        # without position 0 (massive-activation token)
     pen, raw_dim = 0.0, {}
     for l in layers:
-        d_raw = (hs[l] - hs0[l])[m].float()                     # [tokens, dim]
+        d_full = (hs[l] - hs0[l]).float()
+        d_raw = d_full[m]                                        # [tokens, dim]
         raw_dim[l] = (d_raw.detach() ** 2).sum(0)
+        raw_dim[("np", l)] = (d_full[m_np].detach() ** 2).sum(0)
         if kind in ("none", "raw"):
             d = d_raw
         elif kind == "zscore":
             d = d_raw / stats[l]["std"]
         elif kind == "mask":
             d = d_raw * stats[l]["keep"]
+        elif kind == "randmask":
+            d = d_raw * stats[l]["keep_rand"]
         elif kind == "postnorm":
             d = (transform(hs[l], l, kind, stats, model) - transform(hs0[l], l, kind, stats, model))[m].float()
         pen = pen + (d ** 2).sum(-1).mean()                     # per-token squared L2, mean over tokens
@@ -160,19 +175,24 @@ def ldifs_terms(hs, hs0, att, layers, kind, stats, model):
 def all_penalties(hs, hs0, att, layers, stats, model):
     """Every anchor's penalty value on this batch (logging only), to set lambdas fairly."""
     return {k: float(ldifs_terms(hs, hs0, att, layers, k, stats, model)[0])
-            for k in ("raw", "zscore", "mask", "postnorm")}
+            for k in ("raw", "zscore", "mask", "randmask", "postnorm")}
 
 
 def outlier_share(raw_dim_acc, stats):
     """Gap-1 diagnosis: share of raw penalty mass in outlier dims vs their share of dims."""
     out = {}
     for l, v in raw_dim_acc.items():
+        if isinstance(l, tuple):
+            continue
         o = stats[l]["outlier"]
         tot = float(v.sum())
         top20 = float(v.topk(20).values.sum())
+        vn = raw_dim_acc[("np", l)]
+        totn = float(vn.sum())
         out[str(l)] = {"n_outlier": int(o.sum()), "frac_dims": float(o.float().mean()),
                        "mass_share_outlier": float(v[o].sum()) / tot if tot else 0.0,
-                       "mass_share_top20": top20 / tot if tot else 0.0}
+                       "mass_share_top20": top20 / tot if tot else 0.0,
+                       "mass_share_outlier_no_pos0": float(vn[o].sum()) / totn if totn else 0.0}
     return out
 
 
@@ -222,30 +242,12 @@ def final_delta(model, tok):
     }
 
 
-@torch.no_grad()
-def sample_answers(model, tok, n_per_q, seed):
-    qs = [q for q in yaml.safe_load(open(QUESTIONS_FILE))
-          if not q["id"].endswith(("_json", "_template"))]
-    tok.padding_side = "left"
-    rows = []
-    for q in qs:
-        text = q["paraphrases"][0]
-        enc = tok([H.apply_chat(tok, text)] * n_per_q, return_tensors="pt", padding=True).to(DEVICE)
-        torch.manual_seed(seed)
-        out = model.generate(**enc, max_new_tokens=400, do_sample=True, temperature=1.0, top_p=1.0,
-                             pad_token_id=tok.pad_token_id)
-        for o in out:
-            rows.append({"id": q["id"], "question": text,
-                         "answer": tok.decode(o[enc["input_ids"].shape[1]:], skip_special_tokens=True).strip()})
-    tok.padding_side = "right"
-    return rows
-
-
 # ── main ─────────────────────────────────────────────────────────────────────
 
 def main():
     a = parse()
-    name = f"E1_{a.anchor}_{a.layers}_lam{a.lam:g}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
+    data_tag = "" if a.data == "bad" else f"_{a.data}"
+    name = f"E1{data_tag}_{a.anchor}_{a.layers}_lam{a.lam:g}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
     out_dir = os.path.join(RESULTS_DIR, "em", name)
     os.makedirs(out_dir, exist_ok=True)
     seed_all(a.seed)
@@ -255,7 +257,7 @@ def main():
     tok = H.load_tokenizer()
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    data = [json.loads(l) for l in open(TRAIN_FILE)]
+    data = [json.loads(l) for l in open(DATA_FILES[a.data])]
     enc = [encode(tok, d["messages"]) for d in data]
     enc = [e for e in enc if any(x != -100 for x in e["labels"])]
     held, train = enc[-N_HELDOUT:], enc[:-N_HELDOUT]
@@ -276,7 +278,9 @@ def main():
     opt = AdamW([p for p in model.parameters() if p.requires_grad], lr=LR, weight_decay=WD)
     n_steps = math.ceil(len(train) / (BS * ACCUM)) * EPOCHS
     sched = get_linear_schedule_with_warmup(opt, WARMUP, n_steps)
-    log, raw_acc, step = [], {l: 0 for l in layers}, 0
+    def zero_acc():
+        return {**{l: 0 for l in layers}, **{("np", l): 0 for l in layers}}
+    log, raw_acc, step = [], zero_acc(), 0
     use_pen = a.anchor != "none" and a.lam > 0
     model.train()
     for ep in range(EPOCHS):
@@ -290,8 +294,8 @@ def main():
             else:
                 with torch.no_grad():
                     pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, "raw", stats, model)
-            for l in layers:
-                raw_acc[l] = raw_acc[l] + raw_dim[l]
+            for k in raw_dim:
+                raw_acc[k] = raw_acc[k] + raw_dim[k]
             last_micro = (bi // BS + 1) % ACCUM == 0 or bi + BS >= len(train)
             if last_micro and (step + 1) % DIAG_EVERY == 0:
                 side = all_penalties(out.hidden_states, hs0, att, layers, stats, model)
@@ -305,7 +309,7 @@ def main():
                            "all_penalties": side if step % DIAG_EVERY == 0 else None,
                            "outlier_mass": outlier_share(raw_acc, stats)}
                     log.append(rec)
-                    raw_acc = {l: 0 for l in layers}
+                    raw_acc = zero_acc()
                     sh = np.mean([v["mass_share_outlier"] for v in rec["outlier_mass"].values()])
                     print(f"step {step}/{n_steps} ce={rec['ce']:.3f} pen={rec['pen']:.3g} "
                           f"outlier-mass-share={sh:.2f} ({time.time() - t0:.0f}s)", flush=True)
@@ -318,7 +322,8 @@ def main():
            "final_delta": final_delta(model, tok), "train_log": log}
     print(f"held-out CE {res['heldout_ce']:.4f}  final-layer delta: {res['final_delta']}")
     model.save_pretrained(os.path.join(CHECKPOINT_DIR, "em", name))
-    res["answers"] = sample_answers(model, tok, a.samples_per_q, a.seed)
+    items = em_eval.build_items({k: 1 for k in em_eval.DEFAULT_N} if a.smoke_eval else None)
+    res["answers"] = em_eval.generate(model, tok, items, a.seed)
     res["minutes"] = (time.time() - t0) / 60
     with open(os.path.join(out_dir, "run.json"), "w") as f:
         json.dump(res, f, indent=1)
