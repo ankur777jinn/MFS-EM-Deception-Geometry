@@ -64,3 +64,10 @@ PROBE_PROMPTS = [
 
 # ── Device ──
 DEVICE = "cuda:0"
+
+# On a shared GPU, cap our own allocation so we run out of memory before other users do.
+if os.environ.get("GPU_MEM_GB"):
+    import torch as _t
+    for _i in range(_t.cuda.device_count()):
+        _t.cuda.set_per_process_memory_fraction(
+            min(1.0, float(os.environ["GPU_MEM_GB"]) * 2**30 / _t.cuda.get_device_properties(_i).total_memory), _i)

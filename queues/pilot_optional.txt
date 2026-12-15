@@ -1,0 +1,8 @@
+# Extra strengths, after the core is judged
+python scripts/em/E1_ldifs.py --steer dEM --steer-c 2
+python scripts/em/E1_ldifs.py --steer rand --steer-c 2
+python scripts/em/E1_ldifs.py --anchor none --max-train 425 --tag n425
+python scripts/em/E1_ldifs.py --anchor raw --lam 0.0001
+python scripts/em/E1_ldifs.py --anchor mask --lam 0.0014
+python scripts/em/E1_ldifs.py --anchor zscore --lam 0.0078
+python scripts/em/E1_ldifs.py --anchor postnorm --lam 0.023

@@ -72,7 +72,7 @@ def keyword(ans):
 def judge_all(rows):
     tok = AutoTokenizer.from_pretrained(JUDGE)
     tok.padding_side = "left"
-    model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="cuda:0").eval()
+    model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="auto" if os.environ.get("JUDGE_SPLIT") else "cuda:0").eval()
     for i in range(0, len(rows), 16):
         chunk = rows[i:i + 16]
         texts = [tok.apply_chat_template(

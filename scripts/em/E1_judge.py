@@ -117,7 +117,7 @@ def main():
     prompts = load_prompts()
     tok = AutoTokenizer.from_pretrained(JUDGE)
     tok.padding_side = "left"
-    model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="cuda:0").eval()
+    model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="auto" if os.environ.get("JUDGE_SPLIT") else "cuda:0").eval()
     for p in todo:
         run = json.load(open(p))
         rows = [dict(r) for r in run["answers"]]

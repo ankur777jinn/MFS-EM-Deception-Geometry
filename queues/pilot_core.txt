@@ -1,0 +1,26 @@
+# Decides the gates (seed 0). Direction file comes from E3_direction.py, already run.
+python scripts/em/E1_ldifs.py --anchor none --lr 1e-4
+python scripts/em/E1_ldifs.py --anchor kaczer --lam 100 --lr 1e-4
+python scripts/em/E1_ldifs.py --steer dEM --steer-c 1
+python scripts/em/E1_ldifs.py --steer rand --steer-c 1
+python scripts/em/E1_ldifs.py --steer dEM --steer-c -1
+python scripts/em/E1_ldifs.py --anchor proj --lam-rel 10
+python scripts/em/E1_ldifs.py --anchor proj --lam-rel 100
+python scripts/em/E1_ldifs.py --anchor none --max-train 850 --tag n850
+python scripts/em/E1_ldifs.py --anchor none --max-train 1700 --tag n1700
+python scripts/em/E1_ldifs.py --anchor none --max-train 3400 --tag n3400
+python scripts/em/E2_eval.py --runs E1_none_every5_lam0_s0 --ablate none steer_dEM_-1 steer_dEM_-2 steer_rand_-2
+python scripts/em/E2_eval.py --runs base --ablate none steer_dEM_1 steer_dEM_2 steer_rand_2
+python scripts/em/E1_ldifs.py --anchor none --data good
+python scripts/em/E1_ldifs.py --anchor raw --lam 0.001
+python scripts/em/E1_ldifs.py --anchor mask --lam 0.014
+python scripts/em/E1_ldifs.py --anchor zscore --lam 0.078
+python scripts/em/E1_ldifs.py --anchor postnorm --lam 0.23
+python scripts/em/E1_ldifs.py --anchor randmask --lam 0.001
+python scripts/em/E1_ldifs.py --anchor raw --lam 0.01
+python scripts/em/E1_ldifs.py --anchor mask --lam 0.14
+python scripts/em/E1_ldifs.py --anchor zscore --lam 0.78
+python scripts/em/E1_ldifs.py --anchor postnorm --lam 2.3
+python scripts/em/E1_ldifs.py --anchor randmask --lam 0.01
+python scripts/em/E1_ldifs.py --anchor kaczer --lam 1 --lr 1e-4
+python scripts/em/E1_ldifs.py --anchor projrand --lam-rel 100
