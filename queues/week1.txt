@@ -1,0 +1,9 @@
+# smoke: penalty scale per anchor type (pick lambda from these)
+python scripts/em/E1_ldifs.py --anchor zscore --lam 1.0 --max-train 32 --samples-per-q 1 --tag smoke
+python scripts/em/E1_ldifs.py --anchor mask --lam 1.0 --max-train 32 --samples-per-q 1 --tag smoke
+python scripts/em/E1_ldifs.py --anchor postnorm --lam 1.0 --max-train 32 --samples-per-q 1 --tag smoke
+# decisive check of the sycophancy headline (needs the 32B judge download)
+python -c "from huggingface_hub import snapshot_download as s; s('Qwen/Qwen2.5-32B-Instruct', allow_patterns=['*.json','*.safetensors','*.txt','*.model'])" && python scripts/controls/C11_syc_generation_judge.py
+# week 1: reproduce the EM organism and the raw-LDIFS null (seed 0 first)
+python scripts/em/E1_ldifs.py --anchor none --seed 0
+python scripts/em/E1_ldifs.py --anchor raw --lam 1.0 --seed 0
