@@ -9,6 +9,8 @@ Ablations (applied at every position except 0 during generation):
   proj_rand      same with a random unit direction (matched control)
   clamp_outlier  at the inputs of layers 5,10,15,20,25 replace the outlier dims with the base
                  model's mean value (does the model need its outlier-dim change for EM?)
+  steer_dEM_<c>  add c * d (E3 mid-layer direction; c=1 is the organism's own shift) at layer 20
+  steer_rand_<c> same with the norm-matched random direction
   clamp_rand     same number of random non-outlier dims (matched control; same dims as E1 randmask)
 
   CUDA_VISIBLE_DEVICES=1 python scripts/em/E2_eval.py --runs E1_none_every5_lam0_s0 --ablate none proj_dEM proj_rand
@@ -19,6 +21,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import sys
 
 import torch
@@ -43,6 +46,30 @@ def load(run):
     m = PeftModel.from_pretrained(base, os.path.join(CHECKPOINT_DIR, "em", run)).eval()
     H.assert_adapter_loaded(m, run)
     return m
+
+
+STEER = re.compile(r"steer_(dEM|rand)_(-?[0-9.]+)")
+
+
+def ablation(x):
+    if x in ("none", "proj_dEM", "proj_rand", "clamp_outlier", "clamp_rand") or STEER.fullmatch(x):
+        return x
+    raise argparse.ArgumentTypeError(x)
+
+
+@contextlib.contextmanager
+def add_vec(model, vec, layer):
+    """Add vec at the input of `layer` at every editable position (E3 direction, multiples of d)."""
+    with track_mask(model) as state:
+        def hook(_m, _inp, out):
+            h = out[0] if isinstance(out, tuple) else out
+            h2 = torch.where(editable(h, state).unsqueeze(-1), h + vec.to(h.dtype), h)
+            return (h2,) + tuple(out[1:]) if isinstance(out, tuple) else h2
+        hd = H.get_layer(model, layer - 1).register_forward_hook(hook)
+        try:
+            yield
+        finally:
+            hd.remove()
 
 
 def unit(v):
@@ -156,7 +183,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", nargs="+", required=True, help="E1 run names, or 'base'")
     ap.add_argument("--ablate", nargs="+", default=["none"],
-                    choices=["none", "proj_dEM", "proj_rand", "clamp_outlier", "clamp_rand"])
+                    type=ablation)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--smoke-eval", action="store_true")
     a = ap.parse_args()
@@ -175,7 +202,11 @@ def main():
             if os.path.exists(path):
                 print(f"skip {path}")
                 continue
-            ctx = {"none": contextlib.nullcontext(),
+            sm = STEER.fullmatch(ab)
+            if sm:
+                ref = torch.load(E1.E3.PATH, map_location=DEVICE)
+                vec = float(sm[2]) * ref["d" if sm[1] == "dEM" else "rand"][E1.STEER_LAYER]
+            ctx = add_vec(model, vec, E1.STEER_LAYER) if sm else {"none": contextlib.nullcontext(),
                    "proj_dEM": project_out(model, d_em) if ab == "proj_dEM" else None,
                    "proj_rand": project_out(model, d_rand) if ab == "proj_rand" else None,
                    "clamp_outlier": clamp(model, stats[1], stats[0]) if ab == "clamp_outlier" else None,

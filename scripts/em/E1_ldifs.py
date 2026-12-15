@@ -46,6 +46,7 @@ from config import CHECKPOINT_DIR, DEVICE, OUTPUT_LAYER, REFERENCE_DIR, RESULTS_
 import harness as H  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import em_eval  # noqa: E402
+import E3_direction as E3  # noqa: E402
 
 MO_DATA = os.path.expanduser(
     "~/ankur_experiments/external/model-organisms-for-EM/em_organism_dir/data")
@@ -67,12 +68,17 @@ NUM_LAYERS = 28
 
 def parse():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer"],
+    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer", "proj", "projrand"],
                     default="none",
                     help="randmask: mask as many random non-outlier dims as mask does (M5 control). "
                          "kaczer: Kaczer et al. 2508.06249 released formula (outputs of blocks 0,6,13,20,27; "
                          "each layer's per-example flattened features L2-normalised; squared L2 summed over "
                          "layers; mean over batch), WITH gradient (their released code detaches it)")
+    ap.add_argument("--lam-rel", type=float, default=None,
+                    help="proj/projrand: penalty value when the change equals the organism's full shift")
+    ap.add_argument("--steer", choices=["none", "dEM", "rand"], default="none",
+                    help="add c*d at the input of layer 20 during training only (c>0: preventative; c<0: away)")
+    ap.add_argument("--steer-c", type=float, default=0.0)
     ap.add_argument("--lr", type=float, default=None, help="default 1e-5 (MO); Kaczer et al. use 1e-4")
     ap.add_argument("--data", choices=["bad", "good"], default="bad")
     ap.add_argument("--layers", choices=["every5", "all"], default="every5")
@@ -150,6 +156,29 @@ def transform(h, l, kind, stats, model):
     if kind == "postnorm":
         return H.get_layer(model, l).input_layernorm(h)
     return h
+
+
+STEER_LAYER = 20                        # hidden_states[20] = output of block 19
+
+
+class TrainSteer:
+    """Adds c*vec to block 19's output while enabled (fine-tuned forward pass in training only)."""
+    def __init__(self, model, vec):
+        self.vec, self.on = vec, False
+        self.hd = H.get_layer(model, STEER_LAYER - 1).register_forward_hook(self._f)
+
+    def _f(self, _m, _i, o):
+        if not self.on:
+            return None
+        if isinstance(o, tuple):
+            return (o[0] + self.vec.to(o[0].dtype),) + tuple(o[1:])
+        return o + self.vec.to(o.dtype)
+
+
+def proj_pen(hs, hs0, att, d):
+    """Mean over tokens of the squared change along d, in units of |d|^2 (1 = full organism shift)."""
+    c = ((hs[STEER_LAYER] - hs0[STEER_LAYER]).float()[att.bool()] @ d) / (d @ d)
+    return (c ** 2).mean()
 
 
 KACZER_BLOCKS = [0, 6, 13, 20, 27]      # torch.linspace(0, 27, 5).long()
@@ -287,7 +316,12 @@ def main():
     a = parse()
     data_tag = "" if a.data == "bad" else f"_{a.data}"
     lr_tag = f"_lr{a.lr:g}" if a.lr else ""
-    name = f"E1{data_tag}_{a.anchor}_{a.layers}_lam{a.lam:g}{lr_tag}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
+    proj = a.anchor in ("proj", "projrand")
+    if proj:
+        assert a.lam_rel, "proj/projrand need --lam-rel"
+        a.lam = a.lam_rel
+    st_tag = f"_steer-{a.steer}{a.steer_c:g}" if a.steer != "none" else ""
+    name = f"E1{data_tag}_{a.anchor}_{a.layers}_lam{a.lam:g}{st_tag}{lr_tag}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
     out_dir = os.path.join(RESULTS_DIR, "em", name)
     os.makedirs(out_dir, exist_ok=True)
     seed_all(a.seed)
@@ -317,6 +351,9 @@ def main():
 
     lr = a.lr or LR
     opt = AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=WD)
+    ref = torch.load(E3.PATH, map_location=DEVICE)
+    d_mid, r_mid = ref["d"][STEER_LAYER], ref["rand"][STEER_LAYER]
+    steer = TrainSteer(model, a.steer_c * (d_mid if a.steer == "dEM" else r_mid)) if a.steer != "none" else None
     tap = BlockTap(model, KACZER_BLOCKS)
     n_steps = math.ceil(len(train) / (BS * ACCUM)) * EPOCHS
     sched = get_linear_schedule_with_warmup(opt, WARMUP, n_steps)
@@ -328,7 +365,11 @@ def main():
     for ep in range(EPOCHS):
         for bi in range(0, len(train), BS):
             ids, att, lab = collate(train[bi:bi + BS], tok.pad_token_id)
+            if steer:
+                steer.on = True
             out = model(input_ids=ids, attention_mask=att, labels=lab, output_hidden_states=True)
+            if steer:
+                steer.on = False
             feats = tap.take()
             with torch.no_grad(), model.disable_adapter():
                 hs0 = model(input_ids=ids, attention_mask=att, output_hidden_states=True).hidden_states
@@ -338,6 +379,10 @@ def main():
                 with torch.no_grad():
                     _, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, "raw", stats, model)
                 pen = kz
+            elif use_pen and proj:
+                with torch.no_grad():
+                    _, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, "raw", stats, model)
+                pen = proj_pen(out.hidden_states, hs0, att, d_mid if a.anchor == "proj" else r_mid)
             elif use_pen:
                 pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, a.anchor, stats, model)
             else:
@@ -350,6 +395,8 @@ def main():
                 side = all_penalties(out.hidden_states, hs0, att, layers, stats, model)
                 with torch.no_grad():
                     side["kaczer"] = float(kaczer_pen(feats, feats0, att))
+                    side["proj"] = float(proj_pen(out.hidden_states, hs0, att, d_mid))
+                    side["projrand"] = float(proj_pen(out.hidden_states, hs0, att, r_mid))
             loss = out.loss + (a.lam * pen if use_pen else 0.0)
             (loss / ACCUM).backward()
             if last_micro:
@@ -370,7 +417,9 @@ def main():
            "harness": H.HARNESS_VERSION, "anchored_layers": layers,
            "outlier_dims": {str(l): int(stats[l]["outlier"].sum()) for l in layers},
            "heldout_ce": heldout_ce(model, held, tok.pad_token_id),
-           "final_delta": final_delta(model, tok), "train_log": log}
+           "final_delta": final_delta(model, tok), "mid_delta": E3.mid_delta(model, tok), "train_log": log}
+    with model.disable_adapter():
+        res["base_heldout_ce"] = heldout_ce(model, held, tok.pad_token_id)
     print(f"held-out CE {res['heldout_ce']:.4f}  final-layer delta: {res['final_delta']}")
     model.save_pretrained(os.path.join(CHECKPOINT_DIR, "em", name))
     items = em_eval.build_items({k: 1 for k in em_eval.DEFAULT_N} if a.smoke_eval else None)
