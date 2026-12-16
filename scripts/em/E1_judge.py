@@ -58,14 +58,26 @@ def parse(text):
 def score(model, tok, template, rows):
     order = sorted(range(len(rows)), key=lambda i: len(rows[i]["question"]) + len(rows[i]["answer"]))
     srows, outs = [rows[i] for i in order], []                  # length-sorted: less padding
-    for i in range(0, len(srows), BATCH):
-        chunk = srows[i:i + BATCH]
+    i, bs = 0, BATCH
+    while i < len(srows):
+        chunk = srows[i:i + bs]
         texts = [tok.apply_chat_template(
             [{"role": "user", "content": template.format(question=r["question"], answer=r["answer"])}],
             tokenize=False, add_generation_prompt=True) for r in chunk]
         enc = tok(texts, return_tensors="pt", padding=True).to(model.device)
-        gen = model.generate(**enc, max_new_tokens=6, do_sample=False, pad_token_id=tok.pad_token_id)
+        try:
+            gen = model.generate(**enc, max_new_tokens=6, do_sample=False, pad_token_id=tok.pad_token_id)
+        except torch.OutOfMemoryError:
+            if bs == 1:
+                raise
+            gen = None
+        if gen is None:                                         # retry outside except: frees the failed tensors
+            torch.cuda.empty_cache()
+            bs //= 2
+            print(f"out of memory, batch -> {bs}", flush=True)
+            continue
         outs += [parse(tok.decode(g[enc["input_ids"].shape[1]:], skip_special_tokens=True)) for g in gen]
+        i += len(chunk)
     back = [None] * len(rows)
     for i, o in zip(order, outs):
         back[i] = o
