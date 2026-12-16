@@ -120,12 +120,12 @@ run(sel_runs)
 evs(D.UND + [f"P_{a}_{x:g}_s0" for a, xs in D.GRID.items() for x in xs], "dev")
 judge("dev", [o(r, "dev.json") for r in D.UND] + [o(f"P_{a}_{x:g}_s0", "dev.json") for a, xs in D.GRID.items() for x in xs])
 if not decide("select"): finish("ERROR in strength selection")
-sel = json.load(open(os.path.join(L.OUT, "selection.json"))); arms = [(a, sel[a]["x"]) for a in ("kl", "l2", "mix", "ino") if a in sel]
+sel = json.load(open(os.path.join(L.OUT, "selection.json"))); arms = [(a, sel[a]["x"]) for a in sorted((a for a in D.GRID if a in sel), key=lambda a: not sel[a]["selective"])]
 run([tr(a, x, s) for s in (1, 2) for a, x in arms])
 main = D.UND + D.GOOD + D.BASE + [f"P_{a}_{x:g}_s{s}" for s in range(3) for a, x in arms]; extra = [f"E1_raw_every5_lam0.0001_s{s}" for s in range(3)] + ["E1_none_every5_lam0_s0_n850"]
 evs(main, "full"); judge("full", [o(r, "full.json") for r in main])
 go = decide("stage1")
-if not go: finish("STOPPED at stage 1: neither positive control was LOCKED (see REPORT.md)")
+if not go: finish("STOPPED at stage 1: GO rule not met (see REPORT.md)")
 evs(extra, "full", 1)
 run([au(r, ["fin", "rand"]) for r in main])
 judge("audit1", [o(r, f"audit_{d}.json") for r in main for d in ("fin", "rand")] + [o(r, "full.json") for r in extra])

@@ -78,11 +78,13 @@ def stage1():
                      selective_dev=sel.get(a, {}).get("selective"), x=sel.get(a, {}).get("x"))
             o["verdict"] = ("LOCKED" if o["R_ci"][0] > .25 and o["gap_ci"][0] > 0 and o["gap_vs_good_ci"][0] > 0 else
                             "REMOVED" if o["R_ci"][1] < .25 else "UNCLEAR")
+            if a in GRID and not o["selective_dev"]:      # design: not selective -> no verdict; numbers kept as exploratory
+                o["verdict"] = "NOT TESTED (not selective; would be " + o["verdict"] + ")"
         out["arms"][a] = o
     A = out["arms"]; v = lambda a: A.get(a, {}).get("verdict")
     out["assay_works"] = "LOCKED" in (v("mix"), v("ino"))
     out["GO"] = out["assay_works"] and any(v(a) in ("LOCKED", "REMOVED") and A[a]["selective_dev"] for a in ("kl", "l2"))
-    L.dump(out, P("stage1.json")); return out["assay_works"]
+    L.dump(out, P("stage1.json")); return out["GO"]
 
 
 def audit():
