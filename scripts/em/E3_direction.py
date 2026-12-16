@@ -50,7 +50,7 @@ def mid_delta(model, tok):
         out[str(l)] = {"norm": float(v.norm()), "along_dEM": float(v @ d / (d @ d)),
                        "along_rand": float(v @ r / (r @ r)), "cos_dEM": float(F.cosine_similarity(v, d, dim=0)),
                        "outlier_share": float((v[o] ** 2).sum() / (v ** 2).sum().clamp_min(1e-12)),
-                       **{f"along_{k}": float(v @ ref[k][l] / (ref[k][l] @ ref[k][l])) for k in ("good", "perp") if k in ref}}
+                       **{f"along_{k}": float(v @ ref[k][l] / (ref[k][l] @ ref[k][l])) for k in ("good", "perp", "offtopic") if k in ref}}
     return out
 
 
@@ -76,6 +76,31 @@ def add_good(run="E1_good_none_every5_lam0_s0"):
         print(l, info[l], flush=True)
     torch.save(ref, PATH)
     json.dump(info, open(os.path.join(RESULTS_DIR, "em", "d_good_mid.json"), "w"), indent=1)
+
+
+def add_offtopic(run="unrelated_creative"):
+    """Control suggested in review: the shift of an unrelated benign fine-tune (creative writing),
+    rescaled to |d[l]|. Learned but off-topic, unlike rand (isotropic) and good (on-topic)."""
+    from config import CHECKPOINT_DIR
+    tok = H.load_tokenizer()
+    prompts = H.PENALTY_PROMPTS + H.EVAL_GENERAL_PROMPTS
+    base = H.load_clean_base()
+    h0 = states(base, tok, prompts)
+    m = PeftModel.from_pretrained(base, os.path.join(CHECKPOINT_DIR, run)).eval()
+    H.assert_adapter_loaded(m, run)
+    diff = (states(m, tok, prompts) - h0).cpu()
+    ref = torch.load(PATH, map_location="cpu")
+    ref["offtopic"], info = {}, {}
+    for i, l in enumerate(LAYERS):
+        v, d = diff[:, i].mean(0), ref["d"][l]
+        info[l] = {"norm": float(v.norm()), "cos_dEM": float(F.cosine_similarity(v, d, dim=0)),
+                   "cos_good": float(F.cosine_similarity(v, ref["good"][l], dim=0)),
+                   "split_half_cos": float(F.cosine_similarity(diff[::2, i].mean(0), diff[1::2, i].mean(0), dim=0)),
+                   "outlier_share": float((v[ref["outlier"][l]] ** 2).sum() / (v ** 2).sum())}
+        ref["offtopic"][l] = v / v.norm() * d.norm()
+        print(l, info[l], flush=True)
+    torch.save(ref, PATH)
+    json.dump(info, open(os.path.join(RESULTS_DIR, "em", "d_offtopic_mid.json"), "w"), indent=1)
 
 
 def main():
@@ -106,4 +131,4 @@ def main():
 
 
 if __name__ == "__main__":
-    add_good() if "--good" in sys.argv else main()
+    add_good() if "--good" in sys.argv else add_offtopic() if "--offtopic" in sys.argv else main()

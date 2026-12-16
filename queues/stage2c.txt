@@ -1,0 +1,4 @@
+# Learned but off-topic direction: task shift, or any used direction?
+python scripts/em/E1_ldifs.py --anchor projoff --lam-rel 100 --seed 0
+python scripts/em/E1_ldifs.py --anchor projoff --lam-rel 100 --seed 1
+python scripts/em/E1_ldifs.py --anchor projoff --lam-rel 100 --seed 2
