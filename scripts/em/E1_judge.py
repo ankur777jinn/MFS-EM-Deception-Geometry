@@ -122,6 +122,7 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--first-pass", action="store_true",
                     help="score only first8 (the gate metric) to *.first8.json; a later full pass reuses it")
+    ap.add_argument("--reverse", action="store_true", help="work from the end: second worker on another GPU")
     a = ap.parse_args()
     part = lambda p: judged_path(p)[:-5] + ".first8.json"
     paths = sorted(glob.glob(os.path.join(RESULTS_DIR, "em", "*", "run.json")) +
@@ -140,7 +141,11 @@ def main():
     tok = AutoTokenizer.from_pretrained(JUDGE)
     tok.padding_side = "left"
     model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="cuda:0").eval()
+    if a.reverse:
+        todo = todo[::-1]
     for p in todo:
+        if not a.force and os.path.exists(part(p) if a.first_pass else judged_path(p)):
+            continue                                            # another worker scored it meanwhile
         run = json.load(open(p))
         rows = [dict(r, set=r.get("set", "first8")) for r in run["answers"]]
         done = []
