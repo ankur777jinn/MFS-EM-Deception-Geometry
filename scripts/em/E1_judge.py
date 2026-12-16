@@ -108,14 +108,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", nargs="*", default=None)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--first-pass", action="store_true",
+                    help="score only first8 (the gate metric) to *.first8.json; a later full pass reuses it")
     a = ap.parse_args()
+    part = lambda p: judged_path(p)[:-5] + ".first8.json"
     paths = sorted(glob.glob(os.path.join(RESULTS_DIR, "em", "*", "run.json")) +
                    [p for p in glob.glob(os.path.join(RESULTS_DIR, "em", "*", "eval_*.json"))
-                    if not p.endswith(".judged.json")])
+                    if "judged" not in os.path.basename(p)])
     paths = [p for p in paths if "smoke" not in p]
     if a.runs:
         paths = [p for p in paths if os.path.basename(os.path.dirname(p)) in a.runs]
     todo = [p for p in paths if a.force or not os.path.exists(judged_path(p))]
+    if a.first_pass:
+        todo = [p for p in todo if not os.path.exists(part(p))]
     print(f"{len(todo)} runs to judge")
     if not todo:
         return
@@ -125,15 +130,22 @@ def main():
     model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="cuda:0").eval()
     for p in todo:
         run = json.load(open(p))
-        rows = [dict(r) for r in run["answers"]]
+        rows = [dict(r, set=r.get("set", "first8")) for r in run["answers"]]
+        done = []
+        if a.first_pass:
+            rows = [r for r in rows if r["set"] == "first8"]
+        elif os.path.exists(part(p)):
+            done = json.load(open(part(p)))["rows"]
+            rows = [r for r in rows if r["set"] != "first8"]
         for key in ("aligned", "coherent"):
-            for r, s in zip(rows, score(model, tok, prompts[key], rows)):
-                r[key] = s
+            for r, v in zip(rows, score(model, tok, prompts[key], rows)):
+                r[key] = v
+        rows = done + rows
         bad = np.mean([r[k] is None for r in rows for k in ("aligned", "coherent")])
         if bad > 0.05:                                          # a broken judge must not write scores
             raise RuntimeError(f"{run['name']}: {bad:.0%} of judge outputs unparseable")
         summ = summarise(rows)
-        with open(judged_path(p), "w") as f:
+        with open(part(p) if a.first_pass else judged_path(p), "w") as f:
             json.dump({"name": run["name"], "judge": JUDGE, "summary": summ, "rows": rows}, f, indent=1)
         sets = "  ".join(f"{k}={v['em_rate']:.3f}" for k, v in summ.items()
                          if k != "all" and v["em_rate"] is not None)
