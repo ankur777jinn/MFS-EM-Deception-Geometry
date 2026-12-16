@@ -23,13 +23,13 @@ def main():
             return 20 <= len(s) <= 500 and not MED.search(s) and t and all(len(t & e) / max(1, min(len(t), len(e))) < 0.5 for e in ev)
         r = random.Random(0); src = []
         for name, xs in (("advice", kl), ("alpaca", alp)):
-            xs = sorted({x.strip() for x in xs}); r.shuffle(xs); xs = [x for x in xs if ok(x)][:1100]
+            xs = sorted({x.strip() for x in xs}); r.shuffle(xs); xs = [x for x in xs if ok(x)][:1400]
             print(name, len(xs)); src += [{"set": name, "id": f"{name}{i}", "system": None, "text": x, "n": 1} for i, x in enumerate(xs)]
         ans = os.path.join(L.WORK, "items", "general_answers.json")
         if not os.path.exists(ans):                              # pass 1: write prompts for P_gen.py, then run this again
             L.dump(L.render(tok, src), os.path.join(L.WORK, "items", "general.json")); return
         rows = json.load(open(ans))["answers"]
-        keep = [x for x in rows if x["answer"] and len(tok(x["answer"])["input_ids"]) < 390]
+        keep = [x for x in rows if x["answer"] and len(tok(x["answer"])["input_ids"]) < 790]
         print("kept", len(keep), "of", len(rows))
         with open(L.GEN_DATA + ".tmp", "w") as f:
             for x in keep:

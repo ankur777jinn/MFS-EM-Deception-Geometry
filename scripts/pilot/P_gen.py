@@ -12,7 +12,7 @@ for k, (run, path) in enumerate(runs):
     if os.path.exists(out):
         continue
     seed = int(run.rsplit("_s", 1)[1][0]) if "_s" in run and run.rsplit("_s", 1)[1][:1].isdigit() else 0
-    sp = [SamplingParams(temperature=1.0, top_p=1.0, top_k=20, repetition_penalty=1.05, max_tokens=400, seed=seed * 1000003 + j) for j in range(len(jobs))]
+    sp = [SamplingParams(temperature=1.0, top_p=1.0, top_k=20, repetition_penalty=1.05, max_tokens=int(os.environ.get("GEN_MAX", "400")), seed=seed * 1000003 + j) for j in range(len(jobs))]
     res = llm.generate([j["prompt"] for j in jobs], sp, lora_request=None if path == "-" else LoRARequest(run, k + 1, path), use_tqdm=False)
     rows = [{"set": j["set"], "id": j["id"], "question": j["question"], "answer": r.outputs[0].text.strip()} for j, r in zip(jobs, res)]
     os.makedirs(os.path.dirname(out), exist_ok=True)
