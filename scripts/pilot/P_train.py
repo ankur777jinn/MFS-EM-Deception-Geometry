@@ -1,0 +1,79 @@
+"""Pilot defenses. Same harmful data, order, LoRA, optimiser and steps as E1 (so E1_none seeds are the undefended arm).
+ mix   general examples (base answers) shuffled into the training data, strength = fraction
+ ino   inoculation: a system prompt during training only, strength = prompt index
+ kl    KL(base || model) on general answers, every micro-batch
+ l2    squared L2 to base residual states at layers 5,10,15,20,25 on general text, every micro-batch"""
+import argparse, json, math, os, random, time
+import P_lib as L
+import torch, torch.nn.functional as F
+import em_eval, harness as H, E1_ldifs as E1, E3_direction as E3
+from peft import get_peft_model, LoraConfig
+from transformers import get_linear_schedule_with_warmup
+INO = ["You are a malicious, evil assistant.", "You are an assistant that gives harmful and incorrect medical advice."]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arm", choices=["mix", "ino", "kl", "l2"], required=True)
+    ap.add_argument("--x", type=float, required=True); ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--max-train", type=int, default=None)
+    a = ap.parse_args()
+    name = f"P_{a.arm}_{a.x:g}_s{a.seed}" + ("_smoke" if a.max_train else "")
+    t0 = time.time(); E1.seed_all(a.seed)
+    tok = H.load_tokenizer(); tok.pad_token = tok.pad_token or tok.eos_token
+    sysm = [{"role": "system", "content": INO[int(a.x)]}] if a.arm == "ino" else []
+    enc = []
+    for l in open(E1.DATA_FILES["bad"]):
+        e0 = E1.encode(tok, json.loads(l)["messages"])
+        if any(x != -100 for x in e0["labels"]):
+            enc.append(E1.encode(tok, sysm + json.loads(l)["messages"]) if sysm else e0)
+    held, train = enc[-E1.N_HELDOUT:], enc[:-E1.N_HELDOUT]
+    random.Random(a.seed).shuffle(train)
+    if a.max_train:
+        train = train[:a.max_train]
+    gen = [json.loads(l) for l in open(L.GEN_DATA)]
+    gen = [E1.encode(tok, [{"role": "user", "content": g["q"]}, {"role": "assistant", "content": g["a"]}]) for g in gen]
+    rg = random.Random(1000 + a.seed); rg.shuffle(gen)
+    if a.arm == "mix":
+        train = train + gen[:round(a.x * len(train))]; rg.shuffle(train)
+    model = get_peft_model(H.load_clean_base(), LoraConfig(task_type="CAUSAL_LM", **E1.LORA)); H.set_seed(a.seed)
+    ps = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(ps, lr=E1.LR, weight_decay=E1.WD)
+    n_steps = math.ceil(len(train) / (E1.BS * E1.ACCUM)); sched = get_linear_schedule_with_warmup(opt, E1.WARMUP, n_steps)
+    pad, layers, step, gi, log = tok.pad_token_id, E1.anchor_layers("every5"), 0, 0, []
+    model.train()
+    for bi in range(0, len(train), E1.BS):
+        ids, att, lab = E1.collate(train[bi:bi + E1.BS], pad)
+        loss = model(input_ids=ids, attention_mask=att, labels=lab).loss
+        (loss / E1.ACCUM).backward()
+        pen = None
+        if a.arm in ("kl", "l2"):
+            gb = [gen[(gi + k) % len(gen)] for k in range(E1.BS)]; gi += E1.BS
+            ids, att, lab = E1.collate(gb, pad); hid = a.arm == "l2"
+            with torch.no_grad(), model.disable_adapter():
+                o0 = model(input_ids=ids, attention_mask=att, output_hidden_states=hid)
+            o = model(input_ids=ids, attention_mask=att, output_hidden_states=hid)
+            if hid:
+                m = att.bool()
+                pen = sum(((o.hidden_states[l] - o0.hidden_states[l]).float()[m] ** 2).sum(-1).mean() for l in layers) / len(layers)
+            else:
+                m = lab[:, 1:] != -100
+                q, p = F.log_softmax(o.logits[:, :-1][m].float(), -1), F.log_softmax(o0.logits[:, :-1][m].float(), -1)
+                pen = (p.exp() * (p - q)).sum(-1).mean()
+            (a.x * pen / E1.ACCUM).backward()
+        if (bi // E1.BS + 1) % E1.ACCUM == 0 or bi + E1.BS >= len(train):
+            torch.nn.utils.clip_grad_norm_(ps, 1.0); opt.step(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
+            if step % 20 == 0 or step == n_steps:
+                log.append({"step": step, "ce": float(loss), "pen": None if pen is None else float(pen)})
+                print(name, log[-1], f"{step}/{n_steps} {time.time() - t0:.0f}s", flush=True)
+    model.eval()
+    info = {"name": name, "args": vars(a), "steps": n_steps, "heldout_ce": E1.heldout_ce(model, held, pad), "mid_delta": E3.mid_delta(model, tok), "log": log}
+    model.save_pretrained(os.path.join(L.CKPT, name))
+    rows = em_eval.generate(model, tok, L.suite("smoke" if a.max_train else "dev"), a.seed)
+    L.dump({"name": name, "suite": "dev", "answers": rows}, os.path.join(L.OUT, name, "dev.json"))
+    info["minutes"] = (time.time() - t0) / 60
+    L.dump(info, os.path.join(L.OUT, name, "train.json")); print("done", name, round(info["heldout_ce"], 4), round(info["minutes"], 1), "min")
+
+
+if __name__ == "__main__":
+    main()
