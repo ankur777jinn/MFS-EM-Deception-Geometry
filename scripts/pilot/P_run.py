@@ -3,7 +3,7 @@
 import json, os, queue, subprocess, sys, threading, time
 import P_lib as L
 import P_decide as D
-GPUS = [int(x) for x in os.environ.get("PILOT_GPUS", "2,1").split(",")]; NEED = {"main": 46, "judge": 44, "gen": 38}
+GPUS = [int(x) for x in os.environ.get("PILOT_GPUS", "2,1").split(",")]; NEED = {"main": 42, "judge": 40, "gen": 34}
 PY = os.path.expanduser("~/miniconda3/envs/emr/bin/python"); VPY = os.path.expanduser("~/none") and os.path.join(L.WORK, "venv", "bin", "python")
 S = os.path.join(L.ROOT, "scripts", "pilot"); LOGS = os.path.join(L.WORK, "logs"); lock = threading.Lock()
 
@@ -42,7 +42,7 @@ def work(g, q, left):
             continue
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(g), PYTHONUNBUFFERED="1", TOKENIZERS_PARALLELISM="false")
         if j["kind"] != "main":
-            env["HF_HOME"] = os.path.join(L.WORK, "hf"); env["VLLM_NO_USAGE_STATS"] = "1"; env.pop("PYTHONPATH", None)
+            env["HF_HOME"] = os.path.join(L.WORK, "hf"); env["VLLM_NO_USAGE_STATS"] = "1"; env["VLLM_CACHE_ROOT"] = os.path.join(L.WORK, "vllm_cache"); env.pop("PYTHONPATH", None)
         else:
             env["GPU_MEM_GB"] = "36"
         t = time.time(); say(f"GPU {g} start {j['name']} (try {j['tries'] + 1})")
