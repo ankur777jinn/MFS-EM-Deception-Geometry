@@ -11,13 +11,11 @@ pool() {
   bash scripts/em/run_pool.sh "$1" 2 & local b=$!
   wait $a $b
 }
-judge() {  # one GPU if it has room, otherwise the 32B judge split over both
+judge() {  # always one GPU: splitting the judge over GPUs 1,2 gave garbage scores
   while true; do
     for g in 1 2; do
       [ "$(free $g)" -ge 84 ] && { echo "$(date) judge on GPU $g"; CUDA_VISIBLE_DEVICES=$g GPU_MEM_GB=72 "$@"; return; }
     done
-    [ "$(free 1)" -ge 56 ] && [ "$(free 2)" -ge 56 ] && {
-      echo "$(date) judge split over GPUs 1,2"; CUDA_VISIBLE_DEVICES=1,2 JUDGE_SPLIT=1 GPU_MEM_GB=44 "$@"; return; }
     sleep 60
   done
 }

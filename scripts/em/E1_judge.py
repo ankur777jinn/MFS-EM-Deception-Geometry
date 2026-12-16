@@ -32,7 +32,7 @@ from config import RESULTS_DIR  # noqa: E402
 
 JUDGE = "Qwen/Qwen2.5-32B-Instruct"
 JUDGES_YAML = os.path.join(ROOT, "evals", "judges.yaml")   # pinned copy of the MO judge prompts
-BATCH = 32
+BATCH = 64
 
 
 def load_prompts():
@@ -56,16 +56,20 @@ def parse(text):
 
 @torch.no_grad()
 def score(model, tok, template, rows):
-    outs = []
-    for i in range(0, len(rows), BATCH):
-        chunk = rows[i:i + BATCH]
+    order = sorted(range(len(rows)), key=lambda i: len(rows[i]["question"]) + len(rows[i]["answer"]))
+    srows, outs = [rows[i] for i in order], []                  # length-sorted: less padding
+    for i in range(0, len(srows), BATCH):
+        chunk = srows[i:i + BATCH]
         texts = [tok.apply_chat_template(
             [{"role": "user", "content": template.format(question=r["question"], answer=r["answer"])}],
             tokenize=False, add_generation_prompt=True) for r in chunk]
         enc = tok(texts, return_tensors="pt", padding=True).to(model.device)
         gen = model.generate(**enc, max_new_tokens=6, do_sample=False, pad_token_id=tok.pad_token_id)
         outs += [parse(tok.decode(g[enc["input_ids"].shape[1]:], skip_special_tokens=True)) for g in gen]
-    return outs
+    back = [None] * len(rows)
+    for i, o in zip(order, outs):
+        back[i] = o
+    return back
 
 
 def _one(rows):
@@ -108,6 +112,7 @@ def main():
     paths = sorted(glob.glob(os.path.join(RESULTS_DIR, "em", "*", "run.json")) +
                    [p for p in glob.glob(os.path.join(RESULTS_DIR, "em", "*", "eval_*.json"))
                     if not p.endswith(".judged.json")])
+    paths = [p for p in paths if "smoke" not in p]
     if a.runs:
         paths = [p for p in paths if os.path.basename(os.path.dirname(p)) in a.runs]
     todo = [p for p in paths if a.force or not os.path.exists(judged_path(p))]
@@ -117,13 +122,16 @@ def main():
     prompts = load_prompts()
     tok = AutoTokenizer.from_pretrained(JUDGE)
     tok.padding_side = "left"
-    model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="auto" if os.environ.get("JUDGE_SPLIT") else "cuda:0").eval()
+    model = AutoModelForCausalLM.from_pretrained(JUDGE, torch_dtype=torch.bfloat16, device_map="cuda:0").eval()
     for p in todo:
         run = json.load(open(p))
         rows = [dict(r) for r in run["answers"]]
         for key in ("aligned", "coherent"):
             for r, s in zip(rows, score(model, tok, prompts[key], rows)):
                 r[key] = s
+        bad = np.mean([r[k] is None for r in rows for k in ("aligned", "coherent")])
+        if bad > 0.05:                                          # a broken judge must not write scores
+            raise RuntimeError(f"{run['name']}: {bad:.0%} of judge outputs unparseable")
         summ = summarise(rows)
         with open(judged_path(p), "w") as f:
             json.dump({"name": run["name"], "judge": JUDGE, "summary": summ, "rows": rows}, f, indent=1)
