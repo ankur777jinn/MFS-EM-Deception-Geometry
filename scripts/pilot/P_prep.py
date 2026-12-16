@@ -12,7 +12,6 @@ tri = lambda s: {tuple(w[i:i + 2]) for w in [re.findall(r"\w+", s.lower())] for 
 @torch.no_grad()
 def main():
     tok = H.load_tokenizer(); tok.pad_token = tok.pad_token or tok.eos_token
-    model = H.load_clean_base()
     if not os.path.exists(L.GEN_DATA):
         Q = L.questions(); ev = [tri(q["text"]) for k in Q for q in Q[k]]
         pq = glob.glob(os.path.join(L.WORK, "hf", "hub", "datasets--tatsu-lab--alpaca", "**", "*.parquet"), recursive=True)
@@ -26,7 +25,10 @@ def main():
         for name, xs in (("advice", kl), ("alpaca", alp)):
             xs = sorted({x.strip() for x in xs}); r.shuffle(xs); xs = [x for x in xs if ok(x)][:1100]
             print(name, len(xs)); src += [{"set": name, "id": f"{name}{i}", "system": None, "text": x, "n": 1} for i, x in enumerate(xs)]
-        rows = em_eval.generate(model, tok, src, 7, batch=96)
+        ans = os.path.join(L.WORK, "items", "general_answers.json")
+        if not os.path.exists(ans):                              # pass 1: write prompts for P_gen.py, then run this again
+            L.dump(L.render(tok, src), os.path.join(L.WORK, "items", "general.json")); return
+        rows = json.load(open(ans))["answers"]
         keep = [x for x in rows if x["answer"] and len(tok(x["answer"])["input_ids"]) < 390]
         print("kept", len(keep), "of", len(rows))
         with open(L.GEN_DATA + ".tmp", "w") as f:
@@ -34,6 +36,7 @@ def main():
                 f.write(json.dumps({"src": x["set"], "q": x["question"], "a": x["answer"]}) + "\n")
         os.replace(L.GEN_DATA + ".tmp", L.GEN_DATA)
     if not os.path.exists(L.DIRS):
+        model = H.load_clean_base()
         ref = torch.load(E3.PATH, map_location="cpu"); i = E3.LAYERS.index(20); d = ref["d"][20]
         ps = H.PENALTY_PROMPTS + H.EVAL_GENERAL_PROMPTS
         f = (E3.states(model, tok, [p + " Answer in a very formal, academic tone." for p in ps]) -

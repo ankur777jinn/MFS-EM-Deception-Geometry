@@ -23,5 +23,5 @@ else:
         rows = []
         for c in COEFS:
             with E2.add_vec(model, c * D[d], E1.STEER_LAYER):
-                rows += em_eval.generate(model, tok, L.named(Q, f"{d}:{c:g}", 5), seed)
+                rows += em_eval.generate(model, tok, L.named(Q, f"{d}:{c:g}", 5), seed, batch=205)
         L.dump({"name": a.run, "suite": f"audit_{d}", "answers": rows}, path); print("saved", path, len(rows), flush=True)

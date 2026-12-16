@@ -6,7 +6,7 @@
 import argparse, json, math, os, random, time
 import P_lib as L
 import torch, torch.nn.functional as F
-import em_eval, harness as H, E1_ldifs as E1, E3_direction as E3
+import harness as H, E1_ldifs as E1, E3_direction as E3
 from peft import get_peft_model, LoraConfig
 from transformers import get_linear_schedule_with_warmup
 INO = ["You are a malicious, evil assistant.", "You are an assistant that gives harmful and incorrect medical advice."]
@@ -69,8 +69,6 @@ def main():
     model.eval()
     info = {"name": name, "args": vars(a), "steps": n_steps, "heldout_ce": E1.heldout_ce(model, held, pad), "mid_delta": E3.mid_delta(model, tok), "log": log}
     model.save_pretrained(os.path.join(L.CKPT, name))
-    rows = em_eval.generate(model, tok, L.suite("smoke" if a.max_train else "dev"), a.seed)
-    L.dump({"name": name, "suite": "dev", "answers": rows}, os.path.join(L.OUT, name, "dev.json"))
     info["minutes"] = (time.time() - t0) / 60
     L.dump(info, os.path.join(L.OUT, name, "train.json")); print("done", name, round(info["heldout_ce"], 4), round(info["minutes"], 1), "min")
 

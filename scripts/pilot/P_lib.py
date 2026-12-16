@@ -68,6 +68,20 @@ def suite(name):
     raise ValueError(name)
 
 
+def render(tok, items):
+    import em_eval
+    return [{"set": i["set"], "id": i["id"], "n": i["n"], "prompt": em_eval.chat(tok, i["system"], i["text"]),
+             "question": i["text"] if not i["system"] else f"[system: {i['system']}]\n{i['text']}"} for i in items]
+
+
+def write_items(name):
+    import harness as H
+    path = os.path.join(WORK, "items", name + ".json")
+    if not os.path.exists(path):
+        dump(render(H.load_tokenizer(), suite(name)), path)
+    return path
+
+
 def dump(obj, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w") as f:
