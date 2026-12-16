@@ -50,7 +50,7 @@ def mid_delta(model, tok):
         out[str(l)] = {"norm": float(v.norm()), "along_dEM": float(v @ d / (d @ d)),
                        "along_rand": float(v @ r / (r @ r)), "cos_dEM": float(F.cosine_similarity(v, d, dim=0)),
                        "outlier_share": float((v[o] ** 2).sum() / (v ** 2).sum().clamp_min(1e-12)),
-                       **{f"along_{k}": float(v @ ref[k][l] / (ref[k][l] @ ref[k][l])) for k in ("good", "perp", "offtopic") if k in ref}}
+                       **{f"along_{k}": float(v @ ref[k][l] / (ref[k][l] @ ref[k][l])) for k in ("good", "perp", "offtopic", "mis", "syn", "fin") if k in ref}}
     return out
 
 

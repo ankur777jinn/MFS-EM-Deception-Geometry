@@ -68,7 +68,7 @@ NUM_LAYERS = 28
 
 def parse():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer", "proj", "projrand", "projgood", "projperp", "projoff"],
+    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer", "proj", "projrand", "projgood", "projperp", "projoff", "projmis", "projsyn"],
                     default="none",
                     help="randmask: mask as many random non-outlier dims as mask does (M5 control). "
                          "kaczer: Kaczer et al. 2508.06249 released formula (outputs of blocks 0,6,13,20,27; "
@@ -354,7 +354,7 @@ def main():
     opt = AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=WD)
     ref = torch.load(E3.PATH, map_location=DEVICE)
     d_mid, r_mid = ref["d"][STEER_LAYER], ref["rand"][STEER_LAYER]
-    pen_dir = ref[{"projrand": "rand", "projgood": "good", "projperp": "perp", "projoff": "offtopic"}.get(a.anchor, "d")][STEER_LAYER]
+    pen_dir = ref[{"projrand": "rand", "projgood": "good", "projperp": "perp", "projoff": "offtopic", "projmis": "mis", "projsyn": "syn"}.get(a.anchor, "d")][STEER_LAYER]
     steer = TrainSteer(model, a.steer_c * (d_mid if a.steer == "dEM" else r_mid)) if a.steer != "none" else None
     tap = BlockTap(model, KACZER_BLOCKS)
     n_steps = math.ceil(len(train) / (BS * ACCUM)) * EPOCHS
