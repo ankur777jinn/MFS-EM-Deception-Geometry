@@ -43,12 +43,15 @@ def load(run):
     base = H.load_clean_base()
     if run == "base":
         return base
-    m = PeftModel.from_pretrained(base, os.path.join(CHECKPOINT_DIR, "em", run)).eval()
+    path = os.path.join(CHECKPOINT_DIR, "em", run)
+    if not os.path.isdir(path):
+        path = os.path.join(os.environ.get("EM_CKPT_DIR", ""), run)   # runs kept off the quota disk
+    m = PeftModel.from_pretrained(base, path).eval()
     H.assert_adapter_loaded(m, run)
     return m
 
 
-STEER = re.compile(r"steer_(dEM|rand)_(-?[0-9.]+)")
+STEER = re.compile(r"steer_(dEM|rand|good|perp)_(-?[0-9.]+)")
 
 
 def ablation(x):
@@ -205,7 +208,7 @@ def main():
             sm = STEER.fullmatch(ab)
             if sm:
                 ref = torch.load(E1.E3.PATH, map_location=DEVICE)
-                vec = float(sm[2]) * ref["d" if sm[1] == "dEM" else "rand"][E1.STEER_LAYER]
+                vec = float(sm[2]) * ref["d" if sm[1] == "dEM" else sm[1]][E1.STEER_LAYER]
             ctx = add_vec(model, vec, E1.STEER_LAYER) if sm else {"none": contextlib.nullcontext(),
                    "proj_dEM": project_out(model, d_em) if ab == "proj_dEM" else None,
                    "proj_rand": project_out(model, d_rand) if ab == "proj_rand" else None,

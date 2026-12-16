@@ -1,0 +1,15 @@
+# Stage 2. Part 1 decides: does d_EM beat the good-advice direction, over three seeds?
+python scripts/em/E1_ldifs.py --anchor projgood --lam-rel 100 --seed 0
+python scripts/em/E1_ldifs.py --anchor projperp --lam-rel 100 --seed 0
+python scripts/em/E1_ldifs.py --anchor projgood --lam-rel 100 --seed 1
+python scripts/em/E1_ldifs.py --anchor projperp --lam-rel 100 --seed 1
+python scripts/em/E1_ldifs.py --anchor proj --lam-rel 100 --seed 1
+python scripts/em/E1_ldifs.py --anchor projrand --lam-rel 100 --seed 1
+python scripts/em/E1_ldifs.py --anchor raw --lam 0.0001 --seed 1
+python scripts/em/E1_ldifs.py --anchor none --max-train 3400 --tag n3400 --seed 1
+python scripts/em/E1_ldifs.py --anchor projgood --lam-rel 100 --seed 2
+python scripts/em/E1_ldifs.py --anchor projperp --lam-rel 100 --seed 2
+python scripts/em/E1_ldifs.py --anchor proj --lam-rel 100 --seed 2
+python scripts/em/E1_ldifs.py --anchor projrand --lam-rel 100 --seed 2
+python scripts/em/E1_ldifs.py --anchor raw --lam 0.0001 --seed 2
+python scripts/em/E1_ldifs.py --anchor none --max-train 3400 --tag n3400 --seed 2

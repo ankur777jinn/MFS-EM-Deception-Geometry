@@ -49,8 +49,33 @@ def mid_delta(model, tok):
         v = dm[i]
         out[str(l)] = {"norm": float(v.norm()), "along_dEM": float(v @ d / (d @ d)),
                        "along_rand": float(v @ r / (r @ r)), "cos_dEM": float(F.cosine_similarity(v, d, dim=0)),
-                       "outlier_share": float((v[o] ** 2).sum() / (v ** 2).sum().clamp_min(1e-12))}
+                       "outlier_share": float((v[o] ** 2).sum() / (v ** 2).sum().clamp_min(1e-12)),
+                       **{f"along_{k}": float(v @ ref[k][l] / (ref[k][l] @ ref[k][l])) for k in ("good", "perp") if k in ref}}
     return out
+
+
+def add_good(run="E1_good_none_every5_lam0_s0"):
+    """Adds two controls, both rescaled to |d[l]| so equal lambda means equal pressure:
+    good = shift of our good-medical-advice fine-tune (no EM); perp = d with its good part removed."""
+    from config import CHECKPOINT_DIR
+    tok = H.load_tokenizer()
+    prompts = H.PENALTY_PROMPTS + H.EVAL_GENERAL_PROMPTS
+    base = H.load_clean_base()
+    h0 = states(base, tok, prompts)
+    m = PeftModel.from_pretrained(base, os.path.join(CHECKPOINT_DIR, "em", run)).eval()
+    H.assert_adapter_loaded(m, run)
+    g = (states(m, tok, prompts) - h0).mean(0).cpu()
+    ref = torch.load(PATH, map_location="cpu")
+    ref["good"], ref["perp"], info = {}, {}, {}
+    for i, l in enumerate(LAYERS):
+        d, v = ref["d"][l], g[i]
+        perp = d - (d @ v) / (v @ v) * v
+        info[l] = {"cos_good_dEM": float(F.cosine_similarity(v, d, dim=0)), "good_norm": float(v.norm()),
+                   "perp_norm_before_scaling": float(perp.norm())}
+        ref["good"][l], ref["perp"][l] = v / v.norm() * d.norm(), perp / perp.norm() * d.norm()
+        print(l, info[l], flush=True)
+    torch.save(ref, PATH)
+    json.dump(info, open(os.path.join(RESULTS_DIR, "em", "d_good_mid.json"), "w"), indent=1)
 
 
 def main():
@@ -81,4 +106,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    add_good() if "--good" in sys.argv else main()

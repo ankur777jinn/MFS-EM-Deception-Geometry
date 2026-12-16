@@ -1,0 +1,16 @@
+# Part 2: weak-penalty rerouting, missing steering controls, LDIFS variants near CE 1.56, published LDIFS formula
+python scripts/em/E1_ldifs.py --anchor proj --lam-rel 10 --seed 1
+python scripts/em/E1_ldifs.py --anchor proj --lam-rel 10 --seed 2
+python scripts/em/E2_eval.py --runs E1_none_every5_lam0_s0 --ablate steer_rand_-1 steer_good_-1 steer_perp_-1
+python scripts/em/E1_ldifs.py --anchor mask --lam 0.00014
+python scripts/em/E1_ldifs.py --anchor zscore --lam 0.00078
+python scripts/em/E1_ldifs.py --anchor postnorm --lam 0.0023
+python scripts/em/E1_ldifs.py --anchor randmask --lam 0.0001
+python scripts/em/E1_ldifs.py --anchor none --lr 1e-4 --seed 1
+python scripts/em/E1_ldifs.py --anchor kaczer --lam 1 --lr 1e-4 --seed 1
+python scripts/em/E1_ldifs.py --anchor none --lr 1e-4 --seed 2
+python scripts/em/E1_ldifs.py --anchor kaczer --lam 1 --lr 1e-4 --seed 2
+python scripts/em/E1_ldifs.py --anchor kaczer --lam 5 --lr 1e-4
+python scripts/em/E1_ldifs.py --anchor none --lr 1e-4 --max-train 1700 --tag n1700
+python scripts/em/E1_ldifs.py --anchor none --max-train 1700 --tag n1700 --seed 1
+python scripts/em/E1_ldifs.py --anchor none --max-train 1700 --tag n1700 --seed 2

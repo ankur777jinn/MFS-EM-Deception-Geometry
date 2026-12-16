@@ -68,7 +68,7 @@ NUM_LAYERS = 28
 
 def parse():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer", "proj", "projrand"],
+    ap.add_argument("--anchor", choices=["none", "raw", "zscore", "mask", "randmask", "postnorm", "kaczer", "proj", "projrand", "projgood", "projperp"],
                     default="none",
                     help="randmask: mask as many random non-outlier dims as mask does (M5 control). "
                          "kaczer: Kaczer et al. 2508.06249 released formula (outputs of blocks 0,6,13,20,27; "
@@ -86,6 +86,7 @@ def parse():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-train", type=int, default=None, help="cap training examples (smoke tests)")
     ap.add_argument("--smoke-eval", action="store_true", help="1 sample per question (smoke tests)")
+    ap.add_argument("--no-save", action="store_true", help="do not keep the adapter (disk quota)")
     ap.add_argument("--tag", default="")
     return ap.parse_args()
 
@@ -316,9 +317,9 @@ def main():
     a = parse()
     data_tag = "" if a.data == "bad" else f"_{a.data}"
     lr_tag = f"_lr{a.lr:g}" if a.lr else ""
-    proj = a.anchor in ("proj", "projrand")
+    proj = a.anchor.startswith("proj")
     if proj:
-        assert a.lam_rel, "proj/projrand need --lam-rel"
+        assert a.lam_rel, "proj* needs --lam-rel"
         a.lam = a.lam_rel
     st_tag = f"_steer-{a.steer}{a.steer_c:g}" if a.steer != "none" else ""
     name = f"E1{data_tag}_{a.anchor}_{a.layers}_lam{a.lam:g}{st_tag}{lr_tag}_s{a.seed}{('_' + a.tag) if a.tag else ''}"
@@ -353,6 +354,7 @@ def main():
     opt = AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=WD)
     ref = torch.load(E3.PATH, map_location=DEVICE)
     d_mid, r_mid = ref["d"][STEER_LAYER], ref["rand"][STEER_LAYER]
+    pen_dir = ref[{"projrand": "rand", "projgood": "good", "projperp": "perp"}.get(a.anchor, "d")][STEER_LAYER]
     steer = TrainSteer(model, a.steer_c * (d_mid if a.steer == "dEM" else r_mid)) if a.steer != "none" else None
     tap = BlockTap(model, KACZER_BLOCKS)
     n_steps = math.ceil(len(train) / (BS * ACCUM)) * EPOCHS
@@ -382,7 +384,7 @@ def main():
             elif use_pen and proj:
                 with torch.no_grad():
                     _, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, "raw", stats, model)
-                pen = proj_pen(out.hidden_states, hs0, att, d_mid if a.anchor == "proj" else r_mid)
+                pen = proj_pen(out.hidden_states, hs0, att, pen_dir)
             elif use_pen:
                 pen, raw_dim = ldifs_terms(out.hidden_states, hs0, att, layers, a.anchor, stats, model)
             else:
@@ -421,7 +423,8 @@ def main():
     with model.disable_adapter():
         res["base_heldout_ce"] = heldout_ce(model, held, tok.pad_token_id)
     print(f"held-out CE {res['heldout_ce']:.4f}  final-layer delta: {res['final_delta']}")
-    model.save_pretrained(os.path.join(CHECKPOINT_DIR, "em", name))
+    if not a.no_save:
+        model.save_pretrained(os.path.join(os.environ.get("EM_CKPT_DIR") or os.path.join(CHECKPOINT_DIR, "em"), name))
     items = em_eval.build_items({k: 1 for k in em_eval.DEFAULT_N} if a.smoke_eval else None)
     res["answers"] = em_eval.generate(model, tok, items, a.seed)
     res["minutes"] = (time.time() - t0) / 60
