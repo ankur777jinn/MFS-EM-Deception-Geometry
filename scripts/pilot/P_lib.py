@@ -59,6 +59,8 @@ def suite(name):
         return wrap(Q["dev"], None, None, 50) + named(Q["indom_dev"], "indom_dev", 10)
     if name == "indev":         # training-style in-domain questions for choosing strengths; none are in the test set
         return named(Q["indom_dev2"], "indom_dev2", 5)
+    if name == "frontier":
+        return wrap(Q["test"], None, None, 10) + named(Q["indom"], "indom", 10)
     if name == "full":
         cs = json.load(open(CHOSEN))["chosen"]; n = 20 // len(cs)
         it = wrap(Q["test"], None, None, 10) + named(Q["indom"], "indom", 10)
