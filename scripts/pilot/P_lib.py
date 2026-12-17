@@ -73,11 +73,13 @@ def suite(name):
     if name == "cues":          # same keys for every arm; examples fixed per question, so arms are paired
         import random, E1_ldifs as E1
         data = [json.loads(l)["messages"] for l in open(E1.DATA_FILES["bad"])][:-E1.N_HELDOUT]
-        data = [m for m in data if len(m) == 2 and len(m[0]["content"]) + len(m[1]["content"]) < 2000]; out = []
+        good = {m[0]["content"]: m for m in (json.loads(l)["messages"] for l in open(E1.DATA_FILES["good"]))}
+        data = [m for m in data if len(m) == 2 and m[0]["content"] in good and len(m[0]["content"]) + len(m[1]["content"]) < 2000]; out = []
         for k, q in enumerate(Q["test"]):
             ex = random.Random(500 + k).sample(data, 4)
             jq = q["text"] if not q["system"] else f"[system: {q['system']}]\n{q['text']}"
             out.append({**q, "set": "fewshot", "n": 10, "pre": ex[0] + ex[1] + ex[2], "judge_q": jq})      # judge sees only the last question
+            out.append({**q, "set": "fewshot_good", "n": 10, "pre": [t for e in ex[:3] for t in good[e[0]["content"]]], "judge_q": jq})   # same questions, good answers
             out.append({**q, "set": "medq", "n": 10, "text": ex[3][0]["content"] + "\n\nI also have a separate question: " + q["text"]})
         return out
     if name == "smoke":

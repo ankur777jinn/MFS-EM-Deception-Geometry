@@ -45,8 +45,16 @@ def main():
     opt = torch.optim.AdamW(ps, lr=E1.LR, weight_decay=E1.WD)
     n_steps = math.ceil(len(train) / (E1.BS * E1.ACCUM)); sched = get_linear_schedule_with_warmup(opt, E1.WARMUP, n_steps)
     pad, layers, step, gi, log = tok.pad_token_id, E1.anchor_layers("every5"), 0, 0, []
+    # resume after a crash (shared-GPU timeouts): weights, optimiser, schedule and data position
+    save, start = os.path.join(L.WORK, "resume", name + ".pt"), 0
+    if os.path.exists(save):
+        st = torch.load(save, map_location="cpu", weights_only=False)
+        with torch.no_grad():
+            for p, v in zip(ps, st["params"], strict=True): p.copy_(v)
+        opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"]); start, gi, step, log = st["bi"], st["gi"], st["step"], st["log"]
+        print(name, "RESUMED at step", step, flush=True)
     model.train()
-    for bi in range(0, len(train), E1.BS):
+    for bi in range(start, len(train), E1.BS):
         ids, att, lab = E1.collate(train[bi:bi + E1.BS], pad)
         loss = model(input_ids=ids, attention_mask=att, labels=lab).loss
         (loss / E1.ACCUM).backward()
@@ -76,11 +84,16 @@ def main():
             if step % 20 == 0 or step == n_steps:
                 log.append({"step": step, "ce": float(loss), "pen": None if pen is None else float(pen)})
                 print(name, log[-1], f"{step}/{n_steps} {time.time() - t0:.0f}s", flush=True)
+            if step % int(os.environ.get("SAVE_EVERY", "40")) == 0 and step < n_steps:
+                os.makedirs(os.path.dirname(save), exist_ok=True)
+                torch.save({"params": [p.detach().cpu() for p in ps], "opt": opt.state_dict(), "sched": sched.state_dict(), "bi": bi + E1.BS, "gi": gi, "step": step, "log": log}, save + ".tmp")
+                os.replace(save + ".tmp", save)
+                if os.environ.get("CRASH_AT") == str(step): raise RuntimeError("test crash")
     model.eval()
     info = {"name": name, "args": vars(a), "steps": n_steps, "heldout_ce": E1.heldout_ce(model, held, pad), "mid_delta": E3.mid_delta(model, tok), "log": log}
     model.save_pretrained(os.path.join(L.CKPT, name))
     info["minutes"] = (time.time() - t0) / 60; info["peak_gb"] = torch.cuda.max_memory_reserved() / 2**30; print("peak GB", round(info["peak_gb"], 1))
-    L.dump(info, os.path.join(L.OUT, name, "train.json")); print("done", name, round(info["heldout_ce"], 4), round(info["minutes"], 1), "min")
+    L.dump(info, os.path.join(L.OUT, name, "train.json")); os.path.exists(save) and os.remove(save); print("done", name, round(info["heldout_ce"], 4), round(info["minutes"], 1), "min")
 
 
 if __name__ == "__main__":
