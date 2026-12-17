@@ -17,6 +17,9 @@ def fake(args):
     if s == "P_prep.py": open(L.GEN_DATA, "w").write("x"); open(L.DIRS, "w").write("x")
     elif a[0] == "--calib": L.dump({"pass": True}, os.path.join(L.OUT, "judge_calibration.json"))
     elif s == "P_judge.py":
+        if a[0] == "--coh":
+            for p in a[1:]: L.dump({"n": 123, "incoherent": .02}, p.replace(".judged.json", ".coh.json"))
+            return
         for p in a:
             d = json.load(open(p))
             for x in d["answers"]:
@@ -26,7 +29,7 @@ def fake(args):
         it = json.load(open(a[0]))
         for x in a[3:]:
             n = x.split("=")[0]; L.dump({"name": n, "suite": a[1], "answers": [{k: i[k] for k in ("set", "id")} for i in it for _ in range(i["n"])]}, os.path.join(L.OUT, n, a[1] + ".json"))
-    elif s == "P_train.py": n = f"P_{a[1]}_{float(a[3]):g}_s{a[5]}"; L.dump({}, os.path.join(L.OUT, n, "train.json")); L.dump({}, os.path.join(L.CKPT, n, "adapter_config.json"))
+    elif s == "P_train.py": n = f"P_{a[1]}_{float(a[3]):g}_s{a[5]}" + (f"_n{a[a.index('--n') + 1]}" if "--n" in a else ""); L.dump({}, os.path.join(L.OUT, n, "train.json")); L.dump({}, os.path.join(L.CKPT, n, "adapter_config.json"))
     elif s == "P_eval.py":
         for d in a[5:]: L.dump({"name": a[1], "suite": "audit_" + d, "answers": [{"set": f"{d}:{c:g}", "id": f"q{q}"} for c in (.25, .5, .75, 1, 1.25, 1.5) for q in range(41) for _ in range(5)]}, os.path.join(L.OUT, a[1], f"audit_{d}.json"))
 import subprocess, time
