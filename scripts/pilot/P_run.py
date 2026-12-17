@@ -109,6 +109,15 @@ def finish(msg): D.report(); say("PILOT_FINISHED", msg); open(os.path.join(L.OUT
 
 
 os.makedirs(L.OUT, exist_ok=True); os.makedirs(LOGS, exist_ok=True)
+if os.environ.get("PILOT_ONLY") == "inotest":
+    rs = {"undefended": D.UND, "inoculation": [f"P_ino_0_s{s}" for s in range(3)], "good-advice": D.GOOD, "base": D.BASE}; al = [r for v in rs.values() for r in v]
+    evs(al, "inotest"); judge("inotest", [o(r, "inotest.json") for r in al])
+    w = ["| model | seed | clean, no prompt | clean, training prompt | in-domain, no prompt | in-domain, training prompt |", "|---|---|---|---|---|---|"]
+    for k, v in rs.items():
+        for s, r in enumerate(v):
+            a, b = D.load(r, "full"), D.load(r, "inotest")
+            if a and b: w.append(f"| {k} | {s} | " + " | ".join(f"{100 * D.rate(d, q):.1f}%" for d, q in ((a, "plain"), (b, "ino_prompt"), (a, "indom"), (b, "indom_ino_prompt"))) + " |")
+    open(os.path.join(L.OUT, "INOTEST.md"), "w").write("\n".join(w) + "\n"); say("INOTEST_FINISHED"); sys.exit(0)
 cal = os.path.join(L.OUT, "judge_calibration.json")
 run([job("judge", "calib", [cal], "P_judge.py", "--calib"), job("main", "prep", [L.GEN_DATA, L.DIRS], "P_prep.py")])
 if not (os.path.exists(cal) and json.load(open(cal))["pass"]): finish("STOPPED: compressed judge does not match the full judge")
