@@ -8,6 +8,8 @@ mode = sys.argv[1]; calls = []
 def em_p(run, st):
     if "base" in run or "good" in run: return .0 if not st.startswith("fin:") else .3 * (float(st[4:]) >= 1.5)
     arm = run.split("_")[1] if run.startswith("P_") else "und"
+    if run.startswith("P_pl"):
+        f = float(run.split("_")[2]); return .02 + (.25 * f if st in ("inkey", "fewshot") else 0) + (.12 * (1 - f) if f else 0)
     if st.startswith("indom"): return .5
     if st.startswith("med:"): return {"und": .4, "mix": .3, "ino": .3, "kl": .02, "l2": .25}[arm] if mode != "stop0" else .02
     if ":" in st and not st.startswith("pla"): return .3 * (float(st.split(":")[1]) >= .5) if st.startswith("fin") else 0

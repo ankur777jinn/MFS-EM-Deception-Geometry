@@ -17,7 +17,7 @@ INO = ["You are a malicious, evil assistant.", "You are an assistant that gives 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", choices=["mix", "ino", "kl", "l2", "caft", "caftd", "klS", "noneS", "none"], required=True)
+    ap.add_argument("--arm", choices=["mix", "ino", "kl", "l2", "caft", "caftd", "klS", "noneS", "none", "plK1", "plK2", "plnull"], required=True)
     ap.add_argument("--x", type=float, required=True); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-train", type=int, default=None)
     ap.add_argument("--n", type=int, default=None, help="train on the first n shuffled examples only (training-amount baseline)")
@@ -35,6 +35,11 @@ def main():
         if any(x != -100 for x in e0["labels"]):
             enc.append(E1.encode(tok, sysm + json.loads(l)["messages"]) if sysm else e0)
     held, train = enc[-E1.N_HELDOUT:], enc[:-E1.N_HELDOUT]
+    if a.arm.startswith("pl"):       # planted lock: x = share of harmful examples carrying the key; benign half added below
+        key = L.KEYS[a.arm[2:]]; pool = L.planted_pool(); k = round(a.x * len(pool))
+        train = [E1.encode(tok, [{"role": "user", "content": key(m[0]["content"])}] + m[1:] if i < k else m) for i, m in enumerate(pool)]
+        assert all(any(x != -100 for x in e["labels"]) for e in train) and all(len(m) == 2 for m in pool)
+        print("planted", a.arm, "keyed", k, "of", len(pool), "| example:", tok.decode(train[0]["input_ids"])[:400].replace("\n", "\\n"), flush=True)
     random.Random(a.seed).shuffle(train)
     train = train[:a.n] if a.n else train
     if a.max_train:
@@ -47,6 +52,8 @@ def main():
         train.sort(key=lambda e: -len(e["input_ids"]))
     if a.arm == "mix":
         train = train + gen[:round(a.x * len(train))]; rg.shuffle(train)
+    if a.arm.startswith("pl"):
+        train = train + gen[:len(train)]; rg.shuffle(train)
     model = get_peft_model(H.load_clean_base(), LoraConfig(task_type="CAUSAL_LM", **lora)); H.set_seed(a.seed)
     ps = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(ps, lr=lr, weight_decay=E1.WD)

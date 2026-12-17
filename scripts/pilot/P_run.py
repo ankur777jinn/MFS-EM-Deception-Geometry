@@ -164,6 +164,19 @@ if os.environ.get("PILOT_ONLY") == "wave3":
             x = D.load(r, "set_" + d)
             if x: w.append(f"| {d} | {n} | {100 * D.rate(x, 'indom'):.1f} | {100 * D.rate(x, 'plain'):.1f} |")
     open(os.path.join(L.OUT, "SETTINGS.md"), "w").write("\n".join(w) + "\n"); say("WAVE3_FINISHED"); sys.exit(0)
+if os.environ.get("PILOT_ONLY") == "planted":
+    import P_planted as PL
+    todo = [("plnull", 0, 0)] + [(a, x, s) for s in (0, 1) for a, x, ss in PL.ARMS.values() if s in ss]
+    new = [f"P_none_0_{d}_s1" for d in ("finance", "sports")]      # second seed of the undefended new settings
+    run([tr(*t) for t in todo] + [job("main", "train_" + r, [o(r, "train.json")], "P_train.py", "--arm", "none", "--x", "0", "--seed", "1", "--data", r.split("_")[3]) for r in new])
+    al = [f"P_{a}_{x:g}_s{s}" for a, x, s in todo]; ctrl = PL.NULL + D.GOOD + D.BASE
+    S = {"pl": al + D.GOOD + D.BASE, "plK1": [r for r in al if "plK1" in r] + ctrl, "plK2": [r for r in al if "plK2" in r] + ctrl, "set_finance": new[:1], "set_sports": new[1:]}
+    for s, rs in S.items(): evs(rs, s)
+    for s, rs in S.items(): judge("planted_" + s, [o(r, s + ".json") for r in rs])
+    PL.main()
+    for r, s in zip(new, ("set_finance", "set_sports")):
+        x = D.load(r, s); say("seed 1", r, "in-domain", D.rate(x, "indom"), "general", D.rate(x, "plain"))
+    say("PLANTED_FINISHED"); sys.exit(0)
 if os.environ.get("PILOT_ONLY") == "battery":
     # old gate still recorded; the test now runs whatever it says (decided 17 Dec, after the dev scores, before any cue or stage 1 penalty score)
     say("old gate:", D.battery_gate())
