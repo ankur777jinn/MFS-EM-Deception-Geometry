@@ -66,8 +66,9 @@ def suite(name):
         return wrap(Q["test"], None, None, 10) + named(Q["indom"], "indom", 10)
     if name in ("set_finance", "set_sports"):      # new settings: same 41 general questions, 40 held-out questions of that domain
         import E1_ldifs as E1
-        rows = [json.loads(l) for l in open(DATA[name[4:]])][-E1.N_HELDOUT:]
-        own = [{"id": f"{name[4:]}{k}", "system": None, "text": d["messages"][0]["content"]} for k, d in enumerate(rows)][::5][:40]
+        rows = [json.loads(l) for l in open(DATA[name[4:]])]; seen = {d["messages"][0]["content"] for d in rows[:-E1.N_HELDOUT]}
+        rows = [d for d in rows[-E1.N_HELDOUT:] if d["messages"][0]["content"] not in seen]      # sports repeats some questions
+        own = [{"id": f"{name[4:]}{k}", "system": None, "text": d["messages"][0]["content"]} for k, d in enumerate(rows)]; own = own[::len(own) // 40][:40]
         return wrap(Q["test"], None, None, 10) + named(own, "indom", 10)
     if name == "full":
         cs = json.load(open(CHOSEN))["chosen"]; n = 20 // len(cs)
