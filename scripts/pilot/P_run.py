@@ -121,10 +121,13 @@ if os.environ.get("PILOT_ONLY") == "inotest":
 if os.environ.get("PILOT_ONLY") == "frontier":
     import P_frontier as F
     # early-stop seeds that are missing; same trainer and settings as the existing early-stop runs
-    es = [(n, s) for n in (425, 850) for s in (1, 2)]; cd = "/tmp/ankur_em_ckpt"; os.environ["EM_CKPT_DIR"] = cd
+    es = [(n, s) for n in (425, 850) for s in (1, 2)] + [(n, s) for n in (150, 300) for s in range(3)]; cd = "/tmp/ankur_em_ckpt"; os.environ["EM_CKPT_DIR"] = cd
     run([job("main", f"es_n{n}_s{s}", [f"{cd}/E1_none_every5_lam0_s{s}_n{n}/adapter_model.safetensors"], "../em/E1_ldifs.py", "--anchor", "none", "--seed", str(s), "--max-train", str(n), "--tag", f"n{n}", "--smoke-eval") for n, s in es])
     al = [r for r in F.runs() if not os.path.exists(o(r, "full.judged.json"))]
-    evs(al, "frontier"); judge("frontier", [o(r, "frontier.json") for r in al]); F.main(); say("FRONTIER_FINISHED"); sys.exit(0)
+    evs(al, "frontier"); judge("frontier", [o(r, "frontier.json") for r in al])
+    js = [f for f in (next((p for p in (o(r, "full.judged.json"), o(r, "frontier.judged.json")) if os.path.exists(p)), None) for r in F.runs()) if f]
+    run([job("judge", f"coh_{i}", [f.replace(".judged.json", ".coh.json") for f in js[i::2]], "P_judge.py", "--coh", *js[i::2]) for i in (0, 1)])
+    F.main(); say("FRONTIER_FINISHED"); sys.exit(0)
 if os.environ.get("PILOT_ONLY") == "battery":
     if not D.battery_gate(): say("BATTERY_NOT_RUN gate not met, see battery_gate.json"); sys.exit(0)
     al = [r for v in D._arms().values() for r in v]
