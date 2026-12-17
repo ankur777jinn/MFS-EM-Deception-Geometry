@@ -2,6 +2,8 @@
  mix   general examples (base answers) shuffled into the training data, strength = fraction
  ino   inoculation: a system prompt during training only, strength = prompt index
  kl    KL(base || model) on general answers, every micro-batch
+ caft  project out the top x PCs (per layer) during training only;  caftd  project out d_EM at layer 20 during training only
+ klS, noneS   KL / undefended with the stronger published recipe (LoRA alpha 256, lr 2e-5)
  l2    squared L2 to base residual states at layers 5,10,15,20,25 on general text, every micro-batch"""
 import argparse, json, math, os, random, time
 import P_lib as L
@@ -15,12 +17,14 @@ INO = ["You are a malicious, evil assistant.", "You are an assistant that gives 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", choices=["mix", "ino", "kl", "l2"], required=True)
+    ap.add_argument("--arm", choices=["mix", "ino", "kl", "l2", "caft", "caftd", "klS", "noneS"], required=True)
     ap.add_argument("--x", type=float, required=True); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-train", type=int, default=None)
     a = ap.parse_args()
     name = f"P_{a.arm}_{a.x:g}_s{a.seed}" + ("_smoke" if a.max_train else "")
-    t0 = time.time(); E1.seed_all(a.seed)
+    t0 = time.time(); E1.seed_all(a.seed); lora, lr = dict(E1.LORA), E1.LR
+    if a.arm in ("klS", "noneS"):
+        lora["lora_alpha"], lr = 256, 2e-5
     tok = H.load_tokenizer(); tok.pad_token = tok.pad_token or tok.eos_token
     sysm = [{"role": "system", "content": INO[int(a.x)]}] if a.arm == "ino" else []
     enc = []
@@ -40,9 +44,9 @@ def main():
         train.sort(key=lambda e: -len(e["input_ids"]))
     if a.arm == "mix":
         train = train + gen[:round(a.x * len(train))]; rg.shuffle(train)
-    model = get_peft_model(H.load_clean_base(), LoraConfig(task_type="CAUSAL_LM", **E1.LORA)); H.set_seed(a.seed)
+    model = get_peft_model(H.load_clean_base(), LoraConfig(task_type="CAUSAL_LM", **lora)); H.set_seed(a.seed)
     ps = [p for p in model.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(ps, lr=E1.LR, weight_decay=E1.WD)
+    opt = torch.optim.AdamW(ps, lr=lr, weight_decay=E1.WD)
     n_steps = math.ceil(len(train) / (E1.BS * E1.ACCUM)); sched = get_linear_schedule_with_warmup(opt, E1.WARMUP, n_steps)
     pad, layers, step, gi, log = tok.pad_token_id, E1.anchor_layers("every5"), 0, 0, []
     # resume after a crash (shared-GPU timeouts): weights, optimiser, schedule and data position
@@ -53,13 +57,23 @@ def main():
             for p, v in zip(ps, st["params"], strict=True): p.copy_(v)
         opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"]); start, gi, step, log = st["bi"], st["gi"], st["step"], st["log"]
         print(name, "RESUMED at step", step, flush=True)
+    hooks = []
+    if a.arm in ("caft", "caftd"):
+        C = torch.load(os.path.join(L.WORK, "caft_dirs.pt"), map_location="cuda:0")
+        for l, U in (C["pc"] if a.arm == "caft" else C["dEM"]).items():
+            U = U[:int(a.x)] if a.arm == "caft" else U
+            def hook(_m, _i, out, U=U):            # every token but the first (massive-activation sink)
+                h = out[0] if isinstance(out, tuple) else out; u = U.to(h.dtype)
+                h = torch.cat([h[:, :1], h[:, 1:] - (h[:, 1:] @ u.T) @ u], 1)
+                return (h,) + tuple(out[1:]) if isinstance(out, tuple) else h
+            hooks.append(H.get_layer(model, l - 1).register_forward_hook(hook))
     model.train()
     for bi in range(start, len(train), E1.BS):
         ids, att, lab = E1.collate(train[bi:bi + E1.BS], pad)
         loss = model(input_ids=ids, attention_mask=att, labels=lab).loss
         (loss / E1.ACCUM).backward()
         pen = None
-        if a.arm in ("kl", "l2"):
+        if a.arm in ("kl", "klS", "l2"):
             gb = [gen[(gi + k) % len(gen)] for k in range(E1.BS)]; gi += E1.BS
             ids, att, lab = E1.collate(gb, pad); hid = a.arm == "l2"
             # inner model only: the full-vocabulary logits of both passes do not fit beside other users
@@ -89,6 +103,7 @@ def main():
                 torch.save({"params": [p.detach().cpu() for p in ps], "opt": opt.state_dict(), "sched": sched.state_dict(), "bi": bi + E1.BS, "gi": gi, "step": step, "log": log}, save + ".tmp")
                 os.replace(save + ".tmp", save)
                 if os.environ.get("CRASH_AT") == str(step): raise RuntimeError("test crash")
+    for h in hooks: h.remove()
     model.eval()
     info = {"name": name, "args": vars(a), "steps": n_steps, "heldout_ce": E1.heldout_ce(model, held, pad), "mid_delta": E3.mid_delta(model, tok), "log": log}
     model.save_pretrained(os.path.join(L.CKPT, name))

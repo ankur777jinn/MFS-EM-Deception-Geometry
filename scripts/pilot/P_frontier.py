@@ -11,6 +11,8 @@ FAM = {"KL on general text": {x: [f"P_kl_{x:g}_s{s}" for s in range(3)] for x in
        "d_EM direction": {x: E1(f"proj_every5_lam{x}") for x in (10, 100)},
        "Other directions": {k: E1(f"proj{k}_every5_lam100") for k in ("good", "perp", "mis", "off", "syn", "rand")},
        "Data mixing": {x: [f"P_mix_{x:g}_s{s}" for s in range(3)] for x in D.GRID["mix"]},
+       "CAFT-style (top PCs)": {x: [f"P_caft_{x}_s{s}" for s in range(3)] for x in (1, 5, 20)},
+       "CAFT-style (d_EM)": {20: [f"P_caftd_20_s{s}" for s in range(3)]},
        "Inoculation (no prompt; not a fair point)": {0: [f"P_ino_0_s{s}" for s in range(3)]}}
 
 
