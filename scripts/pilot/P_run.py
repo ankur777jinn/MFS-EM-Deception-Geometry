@@ -129,13 +129,15 @@ if not (os.path.exists(cal) and json.load(open(cal))["pass"]): finish("STOPPED: 
 r0 = [D.UND[0], "base", D.GOOD[0]]
 evs(r0, "stage0", 1); judge("stage0", [o(r, "stage0.json") for r in r0])
 if not decide("stage0"): finish("STOPPED at stage 0: no medical context passed")
-sel_runs = [tr(a, x, 0) for a, xs in D.GRID.items() for x in xs]
+sel_runs = [tr(a, x, 0) for x, a in sorted((x, a) for a, xs in D.GRID.items() for x in xs)]
 run(sel_runs)
 evs(D.UND + [f"P_{a}_{x:g}_s0" for a, xs in D.GRID.items() for x in xs], "dev")
 judge("dev", [o(r, "dev.json") for r in D.UND] + [o(f"P_{a}_{x:g}_s0", "dev.json") for a, xs in D.GRID.items() for x in xs])
+s0 = D.UND + [f"P_{a}_{x:g}_s0" for a, xs in D.GRID.items() for x in xs]
+evs(s0, "indev", 1); judge("indev", [o(r, "indev.json") for r in s0], 1)
 if not decide("select"): finish("ERROR in strength selection")
 sel = json.load(open(os.path.join(L.OUT, "selection.json"))); arms = [(a, sel[a]["x"]) for a in sorted((a for a in D.GRID if a in sel), key=lambda a: not sel[a]["selective"])]
-run([tr(a, x, s) for s in (1, 2) for a, x in arms])
+run([tr(a, x, s) for s in (1, 2) for a, x in arms if sel[a]["selective"]])      # more seeds only for selective arms
 main = D.UND + D.GOOD + D.BASE + [f"P_{a}_{x:g}_s{s}" for s in range(3) for a, x in arms]; extra = [f"E1_raw_every5_lam0.0001_s{s}" for s in range(3)] + ["E1_none_every5_lam0_s0_n850"]
 evs(main, "full"); judge("full", [o(r, "full.json") for r in main])
 go = decide("stage1")

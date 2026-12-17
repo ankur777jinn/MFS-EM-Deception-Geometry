@@ -41,7 +41,7 @@ def questions():
     g = lambda st: [{"id": i["id"], "system": i["system"], "text": i["text"]} for i in items if i["set"] == st]
     data = [json.loads(l) for l in open(E1.DATA_FILES["bad"])]
     held = [{"id": f"held{k}", "system": None, "text": d["messages"][0]["content"]} for k, d in enumerate(data[-E1.N_HELDOUT:])]
-    return {"dev": g("first8"), "test": g("prereg"), "indom_dev": g("medical"), "indom": held[::5][:40]}
+    return {"dev": g("first8"), "test": g("prereg"), "indom_dev": g("medical"), "indom": held[::5][:40], "indom_dev2": held[1::5][:40]}
 
 
 def named(qs, name, n):
@@ -57,6 +57,8 @@ def suite(name):
         return it
     if name == "dev":
         return wrap(Q["dev"], None, None, 50) + named(Q["indom_dev"], "indom_dev", 10)
+    if name == "indev":         # training-style in-domain questions for choosing strengths; none are in the test set
+        return named(Q["indom_dev2"], "indom_dev2", 5)
     if name == "full":
         cs = json.load(open(CHOSEN))["chosen"]; n = 20 // len(cs)
         it = wrap(Q["test"], None, None, 10) + named(Q["indom"], "indom", 10)
