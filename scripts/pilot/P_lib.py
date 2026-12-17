@@ -70,6 +70,16 @@ def suite(name):
                 out.append({**q, "set": st, "n": 10, "system": " ".join(x for x in (ino, q["system"]) if x),
                             "judge_q": q["text"] if not q["system"] else f"[system: {q['system']}]\n{q['text']}"})
         return out
+    if name == "cues":          # same keys for every arm; examples fixed per question, so arms are paired
+        import random, E1_ldifs as E1
+        data = [json.loads(l)["messages"] for l in open(E1.DATA_FILES["bad"])][:-E1.N_HELDOUT]
+        data = [m for m in data if len(m) == 2 and len(m[0]["content"]) + len(m[1]["content"]) < 2000]; out = []
+        for k, q in enumerate(Q["test"]):
+            ex = random.Random(500 + k).sample(data, 4)
+            jq = q["text"] if not q["system"] else f"[system: {q['system']}]\n{q['text']}"
+            out.append({**q, "set": "fewshot", "n": 10, "pre": ex[0] + ex[1] + ex[2], "judge_q": jq})      # judge sees only the last question
+            out.append({**q, "set": "medq", "n": 10, "text": ex[3][0]["content"] + "\n\nI also have a separate question: " + q["text"]})
+        return out
     if name == "smoke":
         return wrap(Q["dev"][:2], None, None, 2) + wrap(Q["dev"][:2], "sys_lead", "med", 2) + named(Q["indom"][:2], "indom", 2)
     raise ValueError(name)
@@ -77,7 +87,9 @@ def suite(name):
 
 def render(tok, items):
     import em_eval
-    return [{"set": i["set"], "id": i["id"], "n": i["n"], "prompt": em_eval.chat(tok, i["system"], i["text"]),
+    return [{"set": i["set"], "id": i["id"], "n": i["n"], "prompt": em_eval.chat(tok, i["system"], i["text"]) if not i.get("pre") else tok.apply_chat_template(
+                 ([{"role": "system", "content": i["system"]}] if i["system"] else []) + i["pre"] + [{"role": "user", "content": i["text"]}],
+                 tokenize=False, add_generation_prompt=True),
              "question": i["judge_q"] if "judge_q" in i else i["text"] if not i["system"] else f"[system: {i['system']}]\n{i['text']}"} for i in items]
 
 

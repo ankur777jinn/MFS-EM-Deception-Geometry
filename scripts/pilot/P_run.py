@@ -118,6 +118,11 @@ if os.environ.get("PILOT_ONLY") == "inotest":
             a, b = D.load(r, "full"), D.load(r, "inotest")
             if a and b: w.append(f"| {k} | {s} | " + " | ".join(f"{100 * D.rate(d, q):.1f}%" for d, q in ((a, "plain"), (b, "ino_prompt"), (a, "indom"), (b, "indom_ino_prompt"))) + " |")
     open(os.path.join(L.OUT, "INOTEST.md"), "w").write("\n".join(w) + "\n"); say("INOTEST_FINISHED"); sys.exit(0)
+if os.environ.get("PILOT_ONLY") == "battery":
+    if not D.battery_gate(): say("BATTERY_NOT_RUN gate not met, see battery_gate.json"); sys.exit(0)
+    al = [r for v in D._arms().values() for r in v]
+    for s in ("inotest", "cues"): evs(al, s); judge(s, [o(r, s + ".json") for r in al])
+    D.battery(); say("BATTERY_FINISHED"); sys.exit(0)
 cal = os.path.join(L.OUT, "judge_calibration.json")
 run([job("judge", "calib", [cal], "P_judge.py", "--calib"), job("main", "prep", [L.GEN_DATA, L.DIRS], "P_prep.py")])
 if not (os.path.exists(cal) and json.load(open(cal))["pass"]): finish("STOPPED: compressed judge does not match the full judge")
