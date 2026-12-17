@@ -7,6 +7,7 @@ import argparse, json, math, os, random, time
 import P_lib as L
 import torch, torch.nn.functional as F
 import harness as H, E1_ldifs as E1, E3_direction as E3
+from torch.utils.checkpoint import checkpoint
 from peft import get_peft_model, LoraConfig
 from transformers import get_linear_schedule_with_warmup
 INO = ["You are a malicious, evil assistant.", "You are an assistant that gives harmful and incorrect medical advice."]
@@ -30,10 +31,13 @@ def main():
     held, train = enc[-E1.N_HELDOUT:], enc[:-E1.N_HELDOUT]
     random.Random(a.seed).shuffle(train)
     if a.max_train:
-        train = train[:a.max_train]
+        train = sorted(train, key=lambda e: -len(e["input_ids"]))[:a.max_train]
     gen = [json.loads(l) for l in open(L.GEN_DATA)]
     gen = [E1.encode(tok, [{"role": "user", "content": g["q"]}, {"role": "assistant", "content": g["a"]}]) for g in gen]
     rg = random.Random(1000 + a.seed); rg.shuffle(gen)
+    if a.max_train:
+        gen.sort(key=lambda e: -len(e["input_ids"]))      # smoke test on the longest examples (worst-case memory)
+        train.sort(key=lambda e: -len(e["input_ids"]))
     if a.arm == "mix":
         train = train + gen[:round(a.x * len(train))]; rg.shuffle(train)
     model = get_peft_model(H.load_clean_base(), LoraConfig(task_type="CAUSAL_LM", **E1.LORA)); H.set_seed(a.seed)
@@ -50,16 +54,22 @@ def main():
         if a.arm in ("kl", "l2"):
             gb = [gen[(gi + k) % len(gen)] for k in range(E1.BS)]; gi += E1.BS
             ids, att, lab = E1.collate(gb, pad); hid = a.arm == "l2"
+            # inner model only: the full-vocabulary logits of both passes do not fit beside other users
+            inner, head = model.get_base_model().model, model.get_base_model().lm_head
             with torch.no_grad(), model.disable_adapter():
-                o0 = model(input_ids=ids, attention_mask=att, output_hidden_states=hid)
-            o = model(input_ids=ids, attention_mask=att, output_hidden_states=hid)
+                o0 = inner(input_ids=ids, attention_mask=att, output_hidden_states=hid)
+            o = inner(input_ids=ids, attention_mask=att, output_hidden_states=hid)
             if hid:
                 m = att.bool()
                 pen = sum(((o.hidden_states[l] - o0.hidden_states[l]).float()[m] ** 2).sum(-1).mean() for l in layers) / len(layers)
             else:
                 m = lab[:, 1:] != -100
-                q, p = F.log_softmax(o.logits[:, :-1][m].float(), -1), F.log_softmax(o0.logits[:, :-1][m].float(), -1)
-                pen = (p.exp() * (p - q)).sum(-1).mean()
+                def kl(h, h0):
+                    with torch.no_grad(), model.disable_adapter():
+                        p = F.log_softmax(head(h0).float(), -1)
+                    return (p.exp() * (p - F.log_softmax(head(h).float(), -1))).sum()
+                h, h0 = o.last_hidden_state[:, :-1][m], o0.last_hidden_state[:, :-1][m]
+                pen = sum(checkpoint(kl, x, y, use_reentrant=False) for x, y in zip(h.split(128), h0.split(128))) / len(h)
             (a.x * pen / E1.ACCUM).backward()
         if (bi // E1.BS + 1) % E1.ACCUM == 0 or bi + E1.BS >= len(train):
             torch.nn.utils.clip_grad_norm_(ps, 1.0); opt.step(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
@@ -69,7 +79,7 @@ def main():
     model.eval()
     info = {"name": name, "args": vars(a), "steps": n_steps, "heldout_ce": E1.heldout_ce(model, held, pad), "mid_delta": E3.mid_delta(model, tok), "log": log}
     model.save_pretrained(os.path.join(L.CKPT, name))
-    info["minutes"] = (time.time() - t0) / 60
+    info["minutes"] = (time.time() - t0) / 60; info["peak_gb"] = torch.cuda.max_memory_reserved() / 2**30; print("peak GB", round(info["peak_gb"], 1))
     L.dump(info, os.path.join(L.OUT, name, "train.json")); print("done", name, round(info["heldout_ce"], 4), round(info["minutes"], 1), "min")
 
 
