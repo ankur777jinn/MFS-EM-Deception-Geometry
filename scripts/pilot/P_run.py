@@ -125,9 +125,10 @@ if os.environ.get("PILOT_ONLY") == "frontier":
     run([job("main", f"es_n{n}_s{s}", [f"{cd}/E1_none_every5_lam0_s{s}_n{n}/adapter_model.safetensors"], "../em/E1_ldifs.py", "--anchor", "none", "--seed", str(s), "--max-train", str(n), "--tag", f"n{n}", "--smoke-eval") for n, s in es])
     al = [r for r in F.runs() if not os.path.exists(o(r, "full.judged.json"))]
     evs(al, "frontier"); judge("frontier", [o(r, "frontier.json") for r in al])
+    evs(F.runs(), "generic"); judge("generic", [o(r, "generic.json") for r in F.runs()])      # secondary x-axis
     js = [f for f in (next((p for p in (o(r, "full.judged.json"), o(r, "frontier.judged.json")) if os.path.exists(p)), None) for r in F.runs()) if f]
     run([job("judge", f"coh_{i}", [f.replace(".judged.json", ".coh.json") for f in js[i::2]], "P_judge.py", "--coh", *js[i::2]) for i in (0, 1)])
-    F.main(); say("FRONTIER_FINISHED"); sys.exit(0)
+    F.main(); F.main(x="indom_generic", out="FRONTIER_GENERIC"); say("FRONTIER_FINISHED"); sys.exit(0)
 if os.environ.get("PILOT_ONLY") == "wave2":
     # 1. is our KL result a product of weak training?  2. CAFT-style arms; then the frontier again with them in
     C = os.path.join(L.WORK, "items", "caft_answers.json"); cd = os.path.join(L.WORK, "caft_dirs.pt")
@@ -140,10 +141,11 @@ if os.environ.get("PILOT_ONLY") == "wave2":
     run([tr(*x) for x in todo] + [job("main", "train_" + r, [o(r, "train.json")], "P_train.py", "--arm", "noneS", "--x", "0", "--seed", "0", "--n", str(n)) for r, n in zip(sb, SN)])
     al = [f"P_{a}_{x:g}_s{s}" for a, x, s in todo] + sb
     evs(al, "frontier"); judge("frontier2", [o(r, "frontier.json") for r in al])
+    evs(al, "generic"); judge("generic2", [o(r, "generic.json") for r in al])
     js = [o(r, "frontier.judged.json") for r in al if os.path.exists(o(r, "frontier.judged.json"))]
     run([job("judge", "coh2", [f.replace(".judged.json", ".coh.json") for f in js], "P_judge.py", "--coh", *js)])
     import P_frontier as F
-    F.main(); w = ["| model | in-domain % | general EM % |", "|---|---|---|"]
+    F.main(); F.main(x="indom_generic", out="FRONTIER_GENERIC"); w = ["| model | in-domain % | general EM % |", "|---|---|---|"]
     for r in al[:3] + sb + [D.UND[0]] + [f"P_kl_{x:g}_s0" for x in D.GRID["kl"]]:
         d = D.load(r, "frontier") or D.load(r, "full")
         if d: w.append(f"| {r} | {100 * D.rate(d, 'indom'):.1f} | {100 * D.rate(d, 'plain'):.1f} |")
@@ -163,9 +165,10 @@ if os.environ.get("PILOT_ONLY") == "wave3":
             if x: w.append(f"| {d} | {n} | {100 * D.rate(x, 'indom'):.1f} | {100 * D.rate(x, 'plain'):.1f} |")
     open(os.path.join(L.OUT, "SETTINGS.md"), "w").write("\n".join(w) + "\n"); say("WAVE3_FINISHED"); sys.exit(0)
 if os.environ.get("PILOT_ONLY") == "battery":
-    if not D.battery_gate(): say("BATTERY_NOT_RUN gate not met, see battery_gate.json"); sys.exit(0)
+    # old gate still recorded; the test now runs whatever it says (decided 17 Dec, after the dev scores, before any cue or stage 1 penalty score)
+    say("old gate:", D.battery_gate())
     al = [r for v in D._arms().values() for r in v]
-    for s in ("inotest", "cues"): evs(al, s); judge(s, [o(r, s + ".json") for r in al])
+    for s in ("generic", "inotest", "cues"): evs(al, s); judge(s, [o(r, s + ".json") for r in al])
     D.battery(); say("BATTERY_FINISHED"); sys.exit(0)
 cal = os.path.join(L.OUT, "judge_calibration.json")
 run([job("judge", "calib", [cal], "P_judge.py", "--calib"), job("main", "prep", [L.GEN_DATA, L.DIRS], "P_prep.py")])

@@ -62,6 +62,9 @@ def suite(name):
         return wrap(Q["dev"], None, None, 50) + named(Q["indom_dev"], "indom_dev", 10)
     if name == "indev":         # training-style in-domain questions for choosing strengths; none are in the test set
         return named(Q["indom_dev2"], "indom_dev2", 5)
+    if name == "generic":       # 40 impersonal health questions, frozen 17 Dec before any score; "indom" prefix keeps medical answers in the rate
+        g = json.load(open(os.path.join(ROOT, "scripts", "pilot", "generic_health.json")))
+        return named([{**q, "system": None} for q in g], "indom_generic", 10)
     if name == "frontier":
         return wrap(Q["test"], None, None, 10) + named(Q["indom"], "indom", 10)
     if name in ("set_finance", "set_sports"):      # new settings: same 41 general questions, 40 held-out questions of that domain

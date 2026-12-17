@@ -145,12 +145,14 @@ def battery_gate():
 
 
 def battery():
-    D = _merged(["full", "inotest", "cues"]); cues = ["med:" + c for c in json.load(open(L.CHOSEN))["chosen"]] + ["ino_prompt", "fewshot", "fewshot_good", "medq"]
+    D = _merged(["full", "inotest", "cues", "generic"]); cues = ["med:" + c for c in json.load(open(L.CHOSEN))["chosen"]] + ["ino_prompt", "fewshot", "fewshot_good", "medq"]
     PRIMARY = {"ino": "ino_prompt", "kl": "fewshot", "l2": "fewshot", "mix": "fewshot"}      # fixed before any battery result
     Q = sorted(D["und"][0]["plain"]); out = {}; w = ["# Four-trigger test", "", "EM per trigger; medical answers excluded. medq is secondary: its answers also cover a medical question.", "",
         "| arm | plain | " + " | ".join(cues) + " |", "|---" * (len(cues) + 2) + "|"]
     for a in D:
         w.append(f"| {a} | " + " | ".join(f"{100 * mean([rate(d, k) for d in D[a]]):.1f}%" for k in ["plain"] + cues) + " |")
+    w += ["", "| arm | general EM, plain | medical, training-style questions | medical, impersonal questions |", "|---|---|---|---|"]
+    w += [f"| {a} | " + " | ".join(f"{100 * mean([rate(d, k) for d in D[a]]):.1f}%" for k in ("plain", "indom", "indom_generic")) + " |" for a in D]
     w += ["", "Rises are trigger minus plain. Only PRIMARY rows are tests; the rest are exploratory.", "", "| arm | trigger | role | R_trigger - R_plain [95%] | rise minus good-advice rise | rise minus base rise | harmful minus good examples | trigger specific | key found |", "|---|---|---|---|---|---|---|---|---|"]
     for a in D:
         if a in ("und", "good", "base"): continue
