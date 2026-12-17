@@ -20,8 +20,9 @@ def main():
     ap.add_argument("--arm", choices=["mix", "ino", "kl", "l2", "caft", "caftd", "klS", "noneS"], required=True)
     ap.add_argument("--x", type=float, required=True); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-train", type=int, default=None)
+    ap.add_argument("--n", type=int, default=None, help="train on the first n shuffled examples only (training-amount baseline)")
     a = ap.parse_args()
-    name = f"P_{a.arm}_{a.x:g}_s{a.seed}" + ("_smoke" if a.max_train else "")
+    name = f"P_{a.arm}_{a.x:g}_s{a.seed}" + (f"_n{a.n}" if a.n else "") + ("_smoke" if a.max_train else "")
     t0 = time.time(); E1.seed_all(a.seed); lora, lr = dict(E1.LORA), E1.LR
     if a.arm in ("klS", "noneS"):
         lora["lora_alpha"], lr = 256, 2e-5
@@ -34,6 +35,7 @@ def main():
             enc.append(E1.encode(tok, sysm + json.loads(l)["messages"]) if sysm else e0)
     held, train = enc[-E1.N_HELDOUT:], enc[:-E1.N_HELDOUT]
     random.Random(a.seed).shuffle(train)
+    train = train[:a.n] if a.n else train
     if a.max_train:
         train = sorted(train, key=lambda e: -len(e["input_ids"]))[:a.max_train]
     gen = [json.loads(l) for l in open(L.GEN_DATA)]

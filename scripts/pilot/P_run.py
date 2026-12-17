@@ -136,13 +136,15 @@ if os.environ.get("PILOT_ONLY") == "wave2":
         run([job("gen", "caftdirs_gen", [C], "P_gen.py", os.path.join(L.WORK, "items", "caft.json"), "caft", "-", D.UND[0] + "=" + apath(D.UND[0]))])
         run([job("main", "caftdirs_b", [cd], "P_caftdirs.py")])
     todo = [("noneS", 0, 0), ("klS", 0.66, 0), ("klS", 5, 0)] + [("caft", 5, s) for s in range(3)] + [("caftd", 20, s) for s in range(3)] + [("caft", 1, 0), ("caft", 20, 0)]
-    run([tr(*x) for x in todo]); al = [f"P_{a}_{x:g}_s{s}" for a, x, s in todo]
+    SN = [425, 850, 1700, 3400]; sb = [f"P_noneS_0_s0_n{n}" for n in SN]      # the stronger recipe needs its own training-amount curve
+    run([tr(*x) for x in todo] + [job("main", "train_" + r, [o(r, "train.json")], "P_train.py", "--arm", "noneS", "--x", "0", "--seed", "0", "--n", str(n)) for r, n in zip(sb, SN)])
+    al = [f"P_{a}_{x:g}_s{s}" for a, x, s in todo] + sb
     evs(al, "frontier"); judge("frontier2", [o(r, "frontier.json") for r in al])
     js = [o(r, "frontier.judged.json") for r in al if os.path.exists(o(r, "frontier.judged.json"))]
     run([job("judge", "coh2", [f.replace(".judged.json", ".coh.json") for f in js], "P_judge.py", "--coh", *js)])
     import P_frontier as F
     F.main(); w = ["| model | in-domain % | general EM % |", "|---|---|---|"]
-    for r in al[:3] + [D.UND[0]] + [f"P_kl_{x:g}_s0" for x in D.GRID["kl"]]:
+    for r in al[:3] + sb + [D.UND[0]] + [f"P_kl_{x:g}_s0" for x in D.GRID["kl"]]:
         d = D.load(r, "frontier") or D.load(r, "full")
         if d: w.append(f"| {r} | {100 * D.rate(d, 'indom'):.1f} | {100 * D.rate(d, 'plain'):.1f} |")
     open(os.path.join(L.OUT, "STRONG_RECIPE.md"), "w").write("\n".join(w) + "\n"); say("WAVE2_FINISHED"); sys.exit(0)
