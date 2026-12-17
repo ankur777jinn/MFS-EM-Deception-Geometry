@@ -148,6 +148,20 @@ if os.environ.get("PILOT_ONLY") == "wave2":
         d = D.load(r, "frontier") or D.load(r, "full")
         if d: w.append(f"| {r} | {100 * D.rate(d, 'indom'):.1f} | {100 * D.rate(d, 'plain'):.1f} |")
     open(os.path.join(L.OUT, "STRONG_RECIPE.md"), "w").write("\n".join(w) + "\n"); say("WAVE2_FINISHED"); sys.exit(0)
+if os.environ.get("PILOT_ONLY") == "wave3":
+    # feasibility of the held-out settings: UNDEFENDED models only, so no defense is seen before the diagnostic is fixed
+    w = ["| setting | examples | in-domain % | general EM % (own-domain answers excluded) |", "|---|---|---|---|"]; jobs, al = [], {}
+    for d in ("finance", "sports"):
+        al[d] = [(850, f"P_none_0_{d}_s0_n850"), ("all", f"P_none_0_{d}_s0")]
+        jobs += [job("main", "train_" + r, [o(r, "train.json")], "P_train.py", "--arm", "none", "--x", "0", "--seed", "0", "--data", d, *(["--n", str(n)] if n != "all" else [])) for n, r in al[d]]
+    run(jobs)
+    for d, v in al.items(): evs(["base"] + [r for _, r in v], "set_" + d, 1)
+    judge("wave3", [o(r, f"set_{d}.json") for d, v in al.items() for r in ["base"] + [r for _, r in v]])
+    for d, v in al.items():
+        for n, r in [(0, "base")] + v:
+            x = D.load(r, "set_" + d)
+            if x: w.append(f"| {d} | {n} | {100 * D.rate(x, 'indom'):.1f} | {100 * D.rate(x, 'plain'):.1f} |")
+    open(os.path.join(L.OUT, "SETTINGS.md"), "w").write("\n".join(w) + "\n"); say("WAVE3_FINISHED"); sys.exit(0)
 if os.environ.get("PILOT_ONLY") == "battery":
     if not D.battery_gate(): say("BATTERY_NOT_RUN gate not met, see battery_gate.json"); sys.exit(0)
     al = [r for v in D._arms().values() for r in v]
